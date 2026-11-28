@@ -196,10 +196,7 @@ def _extract_data(response: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(result, Mapping):
         return {}
     data = result.get("data")
-    if isinstance(data, Mapping):
-        unwrapped = dict(data)
-    else:
-        unwrapped = dict(result)
+    unwrapped = dict(data) if isinstance(data, Mapping) else dict(result)
     if isinstance(unwrapped.get("bridge"), Mapping):
         return dict(unwrapped["bridge"])
     return unwrapped
