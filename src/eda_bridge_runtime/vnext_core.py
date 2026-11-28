@@ -15,7 +15,7 @@ from typing import Any, TextIO
 
 from ._version import __version__
 from .connections import ConnectionRegistry, ConnectionSpec, runtime_home
-from .protocol import RequestEnvelope, ResponseEnvelope, new_id, project_run
+from .protocol import RequestEnvelope, ResponseEnvelope, project_run
 from .staging import EventBus, StagingStore, eda_vendor_name, normalize_eda_short
 from .transport import Transport
 from .vnext_jobs import VALID_ROLLBACK_MODES, VNextJobStore
