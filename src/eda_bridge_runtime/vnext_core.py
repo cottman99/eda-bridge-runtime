@@ -197,8 +197,12 @@ def _extract_data(response: Mapping[str, Any]) -> dict[str, Any]:
         return {}
     data = result.get("data")
     if isinstance(data, Mapping):
-        return dict(data)
-    return dict(result)
+        unwrapped = dict(data)
+    else:
+        unwrapped = dict(result)
+    if isinstance(unwrapped.get("bridge"), Mapping):
+        return dict(unwrapped["bridge"])
+    return unwrapped
 
 
 class VNextControlPlane:
