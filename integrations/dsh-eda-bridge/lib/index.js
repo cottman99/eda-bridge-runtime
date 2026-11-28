@@ -1,0 +1,282 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const name = "eda-bridge";
+export const inject = ["tools"];
+
+export function toPublicToolName(rawName) {
+  return String(rawName).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+}
+
+function resolvePythonBin(config) {
+  const execDir = path.dirname(process.execPath);
+  const pyName = process.platform === "win32" ? "python.exe" : "bin/python3";
+  const bundledCands = [
+    path.join(execDir, "..", "python", pyName),
+    path.join(execDir, "..", "..", "dependencies", "python", pyName),
+    path.join(execDir, "resources", "runtime", "primary-runtime", "dependencies", "python", pyName),
+  ];
+  const cands = [
+    config.pythonBin,
+    process.env.EDA_RUNTIME_PYTHON,
+    ...bundledCands.filter((p) => fs.existsSync(p)),
+    process.env.PYTHON,
+    process.platform === "win32" ? "python" : "python3",
+    "python",
+  ];
+  return cands.find((v) => Boolean(v && String(v).trim())) || "python";
+}
+
+function resolveDefaultPythonPath(config) {
+  if (config.pythonPath) return config.pythonPath;
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+  const extra = [
+    path.join(repoRoot, "src"),
+    path.resolve(repoRoot, "..", "..", "ADS_code", "ads-agent-bridge", "src"),
+    path.resolve(repoRoot, "..", "..", "AnsysEM", "ansysem-agent-bridge", "src"),
+  ].filter((p) => fs.existsSync(p));
+  if (extra.length === 0) return process.env.PYTHONPATH;
+  return process.env.PYTHONPATH ? `${extra.join(path.delimiter)}${path.delimiter}${process.env.PYTHONPATH}` : extra.join(path.delimiter);
+}
+
+async function discoverLocalServer(statePath) {
+  try {
+    const home = process.env.EDA_RUNTIME_HOME || path.join(os.homedir(), ".eda-bridge-runtime");
+    const info = JSON.parse(await fsp.readFile(statePath || path.join(home, "vnext-server.json"), "utf8"));
+    if (!info?.api_url || !info?.token) return null;
+    const probe = await fetch(`${info.api_url.replace(/\/+$/, "")}/v1/health`).catch(() => null);
+    return probe?.ok ? info : null;
+  } catch {
+    return null;
+  }
+}
+
+async function startManagedRuntime(config = {}, timeoutMs = 15000) {
+  const args = ["-m", "eda_bridge_runtime.cli", "serve", "--port", "0", "--sync-interval", String(config.syncInterval ?? 1.5)];
+  if (config.registryPath) args.push("--registry", config.registryPath);
+  const env = { ...process.env };
+  const pyPath = resolveDefaultPythonPath(config);
+  if (pyPath) env.PYTHONPATH = pyPath;
+  if (config.runtimeHome) env.EDA_RUNTIME_HOME = config.runtimeHome;
+
+  const child = spawn(resolvePythonBin(config), args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const info = await new Promise((resolve, reject) => {
+    let stdoutBuf = "", stderrBuf = "";
+    const fail = (err) => { clearTimeout(timer); reject(err); };
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`eda-runtime timed out: ${stderrBuf.trim()}`)); }, timeoutMs);
+    child.stderr?.on("data", (c) => { stderrBuf += c.toString("utf8"); });
+    child.stdout?.on("data", (c) => {
+      stdoutBuf += c.toString("utf8");
+      const nl = stdoutBuf.indexOf("\n");
+      if (nl >= 0) {
+        clearTimeout(timer);
+        try { resolve(JSON.parse(stdoutBuf.slice(0, nl))); } catch (e) { reject(e); }
+      }
+    });
+    child.on("error", fail);
+    child.on("exit", (code) => fail(new Error(`eda-runtime exited (${code}): ${stderrBuf.trim()}`)));
+  });
+  return { info, process: child, stop: () => { if (!child.killed) child.kill(); } };
+}
+
+function createApiClient(apiUrl, token) {
+  const base = apiUrl.replace(/\/+$/, "");
+  let mcpSessionId = null;
+  let rpcSeq = 1;
+  const req = async (p, init = {}) => {
+    const headers = { Authorization: `Bearer ${token}`, ...(init.headers || {}) };
+    if (init.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const resp = await fetch(`${base}${p}`, { ...init, headers });
+    const text = await resp.text();
+    const parsed = text ? JSON.parse(text) : {};
+    if (!resp.ok) throw new Error(String(parsed?.error?.message || parsed?.error || `HTTP ${resp.status}`));
+    return parsed;
+  };
+  return {
+    apiUrl: base,
+    token,
+    fetchTargets: () => req("/v1/targets"),
+    fetchJobs: (limit = 15) => req(`/v1/jobs?limit=${limit}`),
+    async mcpRequest(method, params = {}) {
+      const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+      if (mcpSessionId) headers["Mcp-Session-Id"] = mcpSessionId;
+      const resp = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: rpcSeq++, method, params }),
+      });
+      const sid = resp.headers.get("mcp-session-id");
+      if (sid) mcpSessionId = sid;
+      const payload = await resp.json();
+      if (!resp.ok || payload.error) throw new Error(String(payload?.error?.message || `MCP HTTP ${resp.status}`));
+      return payload.result ?? {};
+    },
+    subscribeEvents(onEvent, onError) {
+      const controller = new AbortController();
+      (async () => {
+        try {
+          const resp = await fetch(`${base}/v1/events?token=${encodeURIComponent(token)}`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+            signal: controller.signal,
+          });
+          if (!resp.ok || !resp.body) throw new Error(`SSE HTTP ${resp.status}`);
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "", currentEvent = "message";
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              if (line.startsWith("event:")) currentEvent = line.slice(6).trim();
+              else if (line.startsWith("data:")) {
+                const raw = line.slice(5).trim();
+                if (raw) { try { onEvent({ event: currentEvent, data: JSON.parse(raw) }); } catch {} }
+              }
+            }
+          }
+        } catch (err) {
+          if (!controller.signal.aborted && onError) onError(err);
+        }
+      })();
+      return () => controller.abort();
+    },
+  };
+}
+
+function formatTurnContext(batch, jobs) {
+  const lines = [];
+  if (batch && Array.isArray(batch.groups) && batch.groups.length > 0) {
+    lines.push(`[EDA Staged Batch ${batch.batch_id} | state=${batch.state}]`);
+    for (const g of batch.groups) {
+      const ids = (g.selection || []).slice(0, 6).map((s) => s.id || s.name || s.type).join(",");
+      lines.push(`- ${g.label} (${g.eda} ${g.cellview}): [${ids || "cellview"}] ${g.note}`);
+    }
+    if (batch.global_note) lines.push(`- Global note: ${batch.global_note}`);
+  }
+  const active = (jobs || []).filter((j) => j.state === "running" || (j.mode === "live_patch" && !j.accepted && !j.rolled_back));
+  for (const j of active.slice(0, 3)) {
+    lines.push(`[EDA Job ${j.job_id} | ${j.eda}/${j.mode} | ${j.state} | rollback=${j.rollback_mode}] ${j.summary}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : "";
+}
+
+export async function apply(ctx, config = {}) {
+  let managed = null;
+  let serverInfo =
+    config.apiUrl && config.token
+      ? { host: "127.0.0.1", port: Number(new URL(config.apiUrl).port || 80), api_url: config.apiUrl, mcp_url: `${config.apiUrl.replace(/\/+$/, "")}/mcp`, sse_url: `${config.apiUrl.replace(/\/+$/, "")}/v1/events`, token: config.token }
+      : await discoverLocalServer(config.serverStatePath);
+
+  if (!serverInfo && config.autoStartRuntime !== false) {
+    managed = await startManagedRuntime(config);
+    serverInfo = managed.info;
+    ctx.logger?.info?.(`eda-bridge: self-hosted eda-runtime listening on ${serverInfo.api_url}`);
+  }
+
+  let latestBatch = null, latestJobs = [], latestTargets = [];
+  const registeredTools = [];
+  const client = serverInfo ? createApiClient(serverInfo.api_url, serverInfo.token) : null;
+
+  if (managed && typeof ctx.effect === "function") {
+    ctx.effect(() => () => managed.stop(), "eda-runtime-supervisor");
+  }
+  if (!client || !serverInfo) return;
+
+  // 1. Expose live runtime endpoint to browser client (same-origin, zero static config).
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["webServer"], (inner) => {
+      const dispose = inner.webServer.register({
+        kind: "exact",
+        path: "/api/eda-bridge/info",
+        handler(_req, res) {
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ api_url: serverInfo.api_url, token: serverInfo.token }));
+        },
+      });
+      if (typeof dispose === "function") inner.effect(() => dispose, "eda-bridge-webserver-info");
+    });
+
+    // 2. Inject live staged A/B annotations into DeepSeek system prompt.
+    ctx.inject(["systemPrompt"], (inner) => {
+      inner.systemPrompt.section({
+        name: "eda-bridge",
+        order: inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
+        interpolate: false,
+        text: () => (config.autoInjectContext === false ? "" : formatTurnContext(latestBatch, latestJobs)),
+      });
+    });
+  }
+
+  // 3. Register the 4 vNext tools directly onto DSH ToolRuntime.
+  await client.mcpRequest("initialize", { protocolVersion: "2025-11-25" });
+  const toolsList = await client.mcpRequest("tools/list", {});
+  for (const def of Array.isArray(toolsList.tools) ? toolsList.tools : []) {
+    const rawName = String(def.name || "");
+    if (!rawName) continue;
+    const pubName = toPublicToolName(rawName);
+    registeredTools.push(pubName);
+    const schema = def.inputSchema || { type: "object", properties: {} };
+    const registerOne = () =>
+      ctx.tools.register({
+        name: pubName,
+        description: String(def.description || ""),
+        parameters: schema,
+        output: {
+          schema: {
+            type: "object",
+            properties: { content: { type: "array", items: {} }, structuredContent: {} },
+            required: ["content"],
+            additionalProperties: false,
+          },
+          render(_args, value) {
+            const text = Array.isArray(value?.content)
+              ? value.content.map((c) => (typeof c?.text === "string" ? c.text : JSON.stringify(c))).join("\n")
+              : JSON.stringify(value?.structuredContent ?? value);
+            return [{ type: "text", text }];
+          },
+        },
+        async execute(args) {
+          const res = await client.mcpRequest("tools/call", { name: rawName, arguments: args ?? {} });
+          if (res.isError === true) {
+            const errText = Array.isArray(res.content) ? res.content.map((c) => c?.text || "").join("\n") : `Tool ${rawName} failed`;
+            throw new Error(errText || `Tool ${rawName} failed`);
+          }
+          return {
+            content: Array.isArray(res.content) ? res.content : [{ type: "text", text: JSON.stringify(res.structuredContent ?? res) }],
+            ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
+          };
+        },
+      });
+    if (typeof ctx.effect === "function") ctx.effect(registerOne, `eda-tool:${pubName}`);
+    else registerOne();
+  }
+
+  latestTargets = (await client.fetchTargets().catch(() => ({ targets: [] }))).targets;
+
+  const startSub = () =>
+    client.subscribeEvents(
+      (ev) => {
+        if (ev.event === "snapshot") {
+          latestBatch = ev.data.batch ?? latestBatch;
+          latestJobs = ev.data.jobs ?? latestJobs;
+        } else if (ev.event === "targets.updated") {
+          latestTargets = ev.data.targets ?? latestTargets;
+        } else if (ev.event === "staging.updated" || ev.event === "staging.dispatched") {
+          latestBatch = ev.data.batch ?? latestBatch;
+        } else {
+          void client.fetchJobs().then((r) => { latestJobs = r.jobs; }).catch(() => {});
+        }
+      },
+      (err) => ctx.logger?.warn?.(`eda-bridge SSE: ${String(err)}`),
+    );
+
+  if (typeof ctx.effect === "function") ctx.effect(startSub, "eda-bridge-sse");
+  else startSub();
+}

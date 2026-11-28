@@ -4,16 +4,27 @@ import { startManagedRuntime, type ManagedRuntime } from "./runtime_supervisor.t
 import type { DshPluginConfig, EdaTarget, StagedBatch, VNextJob, VNextServerInfo } from "./types.ts";
 
 export const name = "eda-bridge";
+export const inject = ["tools"];
+
+export function toPublicToolName(rawName: string): string {
+  return rawName.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+}
 
 export interface RegisteredToolDef {
   name: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  parameters: Record<string, unknown>;
+  inputSchema?: Record<string, unknown>;
+  output?: {
+    schema: Record<string, unknown>;
+    render: (args: unknown, value: { content?: Array<{ type?: string; text?: string }>; structuredContent?: unknown }) => Array<{ type: string; text: string }>;
+  };
   execute: (args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }
 
 export interface CordisContextLike {
   effect?: (fn: () => (() => void) | void, label?: string) => void;
+  inject?: (deps: string[], callback: (inner: any) => (() => void) | void) => void;
   on?: (event: string, listener: (...args: any[]) => any) => () => void;
   emit?: (event: string, ...args: any[]) => void;
   tools?: { register: (tool: RegisteredToolDef) => (() => void) | void };
@@ -62,29 +73,66 @@ export async function apply(ctx: CordisContextLike, config: DshPluginConfig = {}
   };
 
   if (managed && typeof ctx.effect === "function") ctx.effect(() => () => managed?.stop(), "eda-runtime-supervisor");
-  if (!client) {
+  if (!client || !serverInfo) {
     ctx.logger?.warn("eda-bridge-runtime vNext server unavailable; plugin running idle.");
     return service;
   }
 
+  // Expose live {api_url, token} to DSH browser client via same-origin webServer route.
+  ctx.inject?.(["webServer"], (inner: any) =>
+    inner.webServer.register({
+      kind: "exact",
+      path: "/api/eda-bridge/info",
+      handler(_req: unknown, res: any) {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ api_url: serverInfo!.api_url, token: serverInfo!.token }));
+      },
+    }),
+  );
+
+  // Inject staged A/B context into real DSH systemPrompt service when present.
+  ctx.inject?.(["systemPrompt"], (inner: any) => {
+    inner.systemPrompt.section({
+      name: "eda-bridge",
+      order: inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
+      interpolate: false,
+      text: () => service.getTurnContext() || "",
+    });
+  });
+
   await client.mcpRequest("initialize", { protocolVersion: "2025-11-25" });
   const toolsList = await client.mcpRequest("tools/list", {});
   for (const def of (Array.isArray(toolsList.tools) ? toolsList.tools : []) as Array<Record<string, any>>) {
-    const toolName = String(def.name || "");
-    if (!toolName) continue;
-    registeredTools.push(toolName);
+    const rawName = String(def.name || "");
+    if (!rawName) continue;
+    const pubName = toPublicToolName(rawName);
+    registeredTools.push(pubName);
     if (typeof ctx.tools?.register === "function") {
+      const schema = (def.inputSchema as Record<string, unknown>) || { type: "object", properties: {} };
       const reg = () =>
         ctx.tools!.register({
-          name: toolName,
+          name: pubName,
           description: String(def.description || ""),
-          inputSchema: (def.inputSchema as Record<string, unknown>) || { type: "object" },
+          parameters: schema,
+          output: {
+            schema: { type: "object", properties: { content: { type: "array", items: {} }, structuredContent: {} }, required: ["content"], additionalProperties: false },
+            render: (_args, value) => [{
+              type: "text",
+              text: Array.isArray(value?.content)
+                ? value.content.map((c) => (typeof c?.text === "string" ? c.text : JSON.stringify(c))).join("\n")
+                : JSON.stringify(value?.structuredContent ?? value),
+            }],
+          },
           execute: async (args) => {
-            const res = await client.mcpRequest("tools/call", { name: toolName, arguments: args });
-            return (res.structuredContent as Record<string, unknown>) ?? res;
+            const res = await client.mcpRequest("tools/call", { name: rawName, arguments: args ?? {} });
+            if (res.isError === true) {
+              const errText = Array.isArray(res.content) ? res.content.map((c: any) => c?.text || "").join("\n") : "EDA tool error";
+              throw new Error(errText || `Tool ${rawName} failed`);
+            }
+            return { content: Array.isArray(res.content) ? res.content : [{ type: "text", text: JSON.stringify(res.structuredContent ?? res) }], ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}) };
           },
         });
-      if (typeof ctx.effect === "function") ctx.effect(reg, `eda-tool:${toolName}`);
+      if (typeof ctx.effect === "function") ctx.effect(reg, `eda-tool:${pubName}`);
       else reg();
     }
   }

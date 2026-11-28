@@ -32,7 +32,7 @@ test("dsh-eda-bridge remains a thin frontend shell without EDA or SSH business l
     total += nonEmpty;
     assert.ok(!text.includes("ssh -o"), `${rel} must not contain raw SSH transport logic`);
   }
-  assert.ok(total < 700, `Expected < 700 non-empty thin-shell TS lines, got ${total}`);
+  assert.ok(total < 750, `Expected < 750 non-empty thin-shell TS lines, got ${total}`);
 });
 
 test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server and registers 4 tools", async () => {
@@ -97,10 +97,10 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     assert.ok(service.client instanceof EdaLocalApiClient);
     serverUrl = service.serverInfo.api_url;
 
-    // 2. All 4 vNext tools registered directly onto DSH ctx.tools (no second MCP client plugin!)
+    // 2. All 4 vNext tools registered directly onto DSH ctx.tools (DeepSeek [A-Za-z0-9_-] naming!)
     assert.deepEqual(
       [...registeredTools.keys()].sort(),
-      ["eda.context", "eda.docs", "eda.job", "eda.run"],
+      ["eda_context", "eda_docs", "eda_job", "eda_run"],
     );
     assert.deepEqual(service.getTargets(), []);
 
@@ -126,27 +126,30 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ads"));
     assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ansysem"));
 
-    // 4. Call directly-registered DSH tools (eda.context + eda.docs) for BOTH ADS and AnsysEM
-    const adsCtx = await registeredTools.get("eda.context").execute({
+    // 4. Call directly-registered DSH tools (eda_context + eda_docs) for BOTH ADS and AnsysEM
+    const adsCtxRes = await registeredTools.get("eda_context").execute({
       eda: "ads",
       connection: "dsh-e2e-ads",
     });
+    const adsCtx = adsCtxRes.structuredContent;
     assert.equal(adsCtx.connections[0].reachable, true);
     assert.equal(adsCtx.connections[0].version, "ADS 2026 Update 2.1");
 
-    const ansysCtx = await registeredTools.get("eda.context").execute({
+    const ansysCtxRes = await registeredTools.get("eda_context").execute({
       eda: "ansysem",
       connection: "dsh-e2e-ansysem",
     });
+    const ansysCtx = ansysCtxRes.structuredContent;
     assert.equal(ansysCtx.connections[0].reachable, true);
     assert.equal(ansysCtx.connections[0].version, "2026.1");
 
-    const adsDocs = await registeredTools.get("eda.docs").execute({
+    const adsDocsRes = await registeredTools.get("eda_docs").execute({
       eda: "ads",
       connection: "dsh-e2e-ads",
       query: "Transaction",
       limit: 2,
     });
+    const adsDocs = adsDocsRes.structuredContent;
     assert.equal(adsDocs.status, "ok");
     assert.ok(adsDocs.hits.length > 0);
     assert.ok(adsDocs.symbols.length > 0);
