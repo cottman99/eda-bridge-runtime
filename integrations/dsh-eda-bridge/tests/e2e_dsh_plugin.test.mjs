@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,101 +13,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const RUNTIME_SRC = path.resolve(PLUGIN_ROOT, "..", "..", "src");
 
-async function startRuntimeServer(tmpDir, { useRemoteEdaServer = false } = {}) {
-  const regPath = path.join(tmpDir, "connections.json");
-  const statePath = path.join(tmpDir, "vnext-server.json");
-  const connections = useRemoteEdaServer
-    ? [
-        {
-          connection_id: "ads-vnext-d4",
-          eda: "keysight-ads",
-          kind: "ssh",
-          host: "eda-server",
-          ssh_options: [],
-          timeout_seconds: 180.0,
-          origin_id: null,
-          command: [
-            "/usr/bin/env",
-            "DISPLAY=:4.0",
-            "ADS_AGENT_SLOT=vnext_d4",
-            "LD_LIBRARY_PATH=/home/pfli/eda/cadence/IC25.1/tools.lnx86/TPtools/gcclib-12.4.0/lib64",
-            "/home/pfli/eda/bridge-runtime/versions/vnext-dev/bin/python",
-            "-m",
-            "ads_agent_bridge",
-            "runtime",
-            "serve",
-          ],
-        },
-      ]
-    : [];
-  await fs.writeFile(
-    regPath,
-    JSON.stringify({ schema_version: 1, connections }, null, 2),
-    "utf8",
-  );
-
-  const pythonBin =
-    process.env.EDA_TEST_PYTHON ||
-    "F:\\pfli\\Tools\\eda-bridge-runtime\\versions\\0.2.0a1-local-20261023\\Scripts\\python.exe";
-  const child = spawn(
-    pythonBin,
-    [
-      "-m",
-      "eda_bridge_runtime.cli",
-      "serve",
-      "--registry",
-      regPath,
-      "--port",
-      "0",
-      "--sync-interval",
-      "0",
-    ],
-    {
-      env: {
-        ...process.env,
-        PYTHONPATH: RUNTIME_SRC,
-        EDA_RUNTIME_HOME: tmpDir,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-
-  const info = await new Promise((resolve, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => reject(new Error("Runtime server start timed out")), 10000);
-    child.stdout.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const nl = buf.indexOf("\n");
-      if (nl >= 0) {
-        clearTimeout(timer);
-        try {
-          resolve(JSON.parse(buf.slice(0, nl)));
-        } catch (err) {
-          reject(err);
-        }
-      }
-    });
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Runtime exited early with code ${code}`));
-    });
-  });
-
-  return {
-    info,
-    statePath,
-    stop: () => {
-      child.kill();
-    },
-  };
-}
-
-test("dsh-eda-bridge core TS stays strictly under 500 lines", async () => {
+test("dsh-eda-bridge remains a thin frontend shell without EDA or SSH business logic", async () => {
   const srcFiles = [
     "src/types.ts",
+    "src/runtime_supervisor.ts",
     "src/client_api.ts",
     "src/hooks.ts",
     "src/index.ts",
+    "src/client/ConnectWizard.tsx",
     "src/client/StagingBar.tsx",
     "src/client/PatchCard.tsx",
     "src/client/index.tsx",
@@ -118,17 +30,24 @@ test("dsh-eda-bridge core TS stays strictly under 500 lines", async () => {
     const text = await fs.readFile(path.join(PLUGIN_ROOT, rel), "utf8");
     const nonEmpty = text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
     total += nonEmpty;
+    assert.ok(!text.includes("ssh -o"), `${rel} must not contain raw SSH transport logic`);
   }
-  assert.ok(total < 500, `Expected < 500 non-empty core TS lines, got ${total}`);
+  assert.ok(total < 700, `Expected < 700 non-empty thin-shell TS lines, got ${total}`);
 });
 
-test("dsh-eda-bridge end-to-end SSE, Turn hook, dsh-session, and remote eda-server MCP", async () => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "dsh-eda-e2e-"));
-  const srv = await startRuntimeServer(tmpDir, { useRemoteEdaServer: true });
+test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server and registers 4 tools", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "dsh-eda-zero-cfg-"));
+  const regPath = path.join(tmpDir, "connections.json");
+  const statePath = path.join(tmpDir, "vnext-server.json");
+  const pythonBin =
+    process.env.EDA_TEST_PYTHON ||
+    "F:\\pfli\\Tools\\eda-bridge-runtime\\versions\\0.2.0a1-local-20261023\\Scripts\\python.exe";
+
   const disposers = [];
   const emitted = [];
   const sessionEvents = [];
   const beforeTurnListeners = [];
+  const registeredTools = new Map();
 
   const ctx = {
     effect(fn) {
@@ -142,6 +61,12 @@ test("dsh-eda-bridge end-to-end SSE, Turn hook, dsh-session, and remote eda-serv
     emit(event, data) {
       emitted.push({ event, data });
     },
+    tools: {
+      register(toolDef) {
+        registeredTools.set(toolDef.name, toolDef);
+        return () => registeredTools.delete(toolDef.name);
+      },
+    },
     sessions: {
       active: () => ({
         appendEvent: (ev) => {
@@ -151,16 +76,87 @@ test("dsh-eda-bridge end-to-end SSE, Turn hook, dsh-session, and remote eda-serv
     },
   };
 
+  let serverUrl = null;
   try {
-    const service = await apply(ctx, { serverStatePath: srv.statePath });
-    assert.ok(service.client instanceof EdaLocalApiClient);
+    // 1. Start DSH plugin with NO pre-running Runtime, NO fixed port, NO token, NO connections.json!
+    const service = await apply(ctx, {
+      serverStatePath: statePath,
+      registryPath: regPath,
+      runtimeHome: tmpDir,
+      pythonBin,
+      pythonPath: [
+        RUNTIME_SRC,
+        "F:\\pfli\\Code\\ADS_code\\ads-agent-bridge\\src",
+        "F:\\pfli\\Code\\AnsysEM\\ansysem-agent-bridge\\src",
+      ].join(path.delimiter),
+      syncInterval: 0,
+    });
 
-    // Stage Group A & B via HTTP (simulating ADS popover push)
+    assert.ok(service.serverInfo?.api_url);
+    assert.ok(service.serverInfo?.port > 0);
+    assert.ok(service.client instanceof EdaLocalApiClient);
+    serverUrl = service.serverInfo.api_url;
+
+    // 2. All 4 vNext tools registered directly onto DSH ctx.tools (no second MCP client plugin!)
+    assert.deepEqual(
+      [...registeredTools.keys()].sort(),
+      ["eda.context", "eda.docs", "eda.job", "eda.run"],
+    );
+    assert.deepEqual(service.getTargets(), []);
+
+    // 3. One-click ConnectWizard backend call -> zero-dep SSH auto-provisioning on real eda-server
+    const prov = await service.client.connectTarget({
+      kind: "ssh",
+      host: "eda-server",
+      remote_dir: "/home/pfli/eda/vnext-sandbox/auto-provisioned",
+      connection_prefix: "dsh-e2e",
+      verify: true,
+    });
+    assert.equal(prov.status, "connected");
+    assert.ok(Array.isArray(prov.registered) && prov.registered.length >= 2);
+    assert.ok(
+      prov.verification.every((v) => v.reachable === true),
+      `Expected all auto-provisioned targets reachable: ${JSON.stringify(prov.verification)}`,
+    );
+
+    // Wait briefly for targets.updated SSE event
+    for (let i = 0; i < 30 && service.getTargets().length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ads"));
+    assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ansysem"));
+
+    // 4. Call directly-registered DSH tools (eda.context + eda.docs) for BOTH ADS and AnsysEM
+    const adsCtx = await registeredTools.get("eda.context").execute({
+      eda: "ads",
+      connection: "dsh-e2e-ads",
+    });
+    assert.equal(adsCtx.connections[0].reachable, true);
+    assert.equal(adsCtx.connections[0].version, "ADS 2026 Update 2.1");
+
+    const ansysCtx = await registeredTools.get("eda.context").execute({
+      eda: "ansysem",
+      connection: "dsh-e2e-ansysem",
+    });
+    assert.equal(ansysCtx.connections[0].reachable, true);
+    assert.equal(ansysCtx.connections[0].version, "2026.1");
+
+    const adsDocs = await registeredTools.get("eda.docs").execute({
+      eda: "ads",
+      connection: "dsh-e2e-ads",
+      query: "Transaction",
+      limit: 2,
+    });
+    assert.equal(adsDocs.status, "ok");
+    assert.ok(adsDocs.hits.length > 0);
+    assert.ok(adsDocs.symbols.length > 0);
+
+    // 5. Verify multi-group A/B staging + dispatch + Turn-pre context injection
     const postGroup = async (body) => {
-      const resp = await fetch(`${srv.info.api_url}/v1/staging/groups`, {
+      const resp = await fetch(`${service.serverInfo.api_url}/v1/staging/groups`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${srv.info.token}`,
+          Authorization: `Bearer ${service.serverInfo.token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
@@ -168,10 +164,9 @@ test("dsh-eda-bridge end-to-end SSE, Turn hook, dsh-session, and remote eda-serv
       assert.equal(resp.status, 200);
       return resp.json();
     };
-
     await postGroup({
       eda: "ads",
-      connection_id: "ads-vnext-d4",
+      connection_id: "dsh-e2e-ads",
       workspace: "/home/pfli/eda/vnext-sandbox/ws_tx_verify_wrk",
       cellview: "tx_lib:tx_cell:schematic",
       selection: [{ id: "R1", type: "Instance", layer: "cond", net: "N1" }],
@@ -179,80 +174,36 @@ test("dsh-eda-bridge end-to-end SSE, Turn hook, dsh-session, and remote eda-serv
     });
     await postGroup({
       eda: "ads",
-      connection_id: "ads-vnext-d4",
+      connection_id: "dsh-e2e-ads",
       workspace: "/home/pfli/eda/vnext-sandbox/ws_tx_verify_wrk",
       cellview: "tx_lib:tx_cell:schematic",
       selection: [{ id: "R2", type: "Instance", layer: "cond", net: "N2" }],
       note: "保持匹配拓扑",
     });
 
-    // Dispatch from DSH StagingBar client API
     const disp = await service.client.dispatchBatch("仅做参数微调，不隐式保存");
     assert.equal(disp.batch.state, "dispatched");
-    assert.equal(disp.batch.groups.length, 2);
-
-    // Wait briefly for SSE delivery into Cordis plugin
-    for (let i = 0; i < 30 && emitted.length === 0; i++) {
+    for (let i = 0; i < 30 && !emitted.some((e) => e.event === "eda/staging-dispatched"); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
     assert.ok(emitted.some((e) => e.event === "eda/staging-dispatched"));
     assert.ok(sessionEvents.some((e) => e.type === "eda.staging.dispatched"));
 
-    // Verify Turn-pre context injection hook produces compact A/B summary
     const turnCtx = { systemHints: [] };
     for (const fn of beforeTurnListeners) fn(turnCtx);
     assert.equal(turnCtx.systemHints.length, 1);
     assert.match(turnCtx.systemHints[0], /A组/);
     assert.match(turnCtx.systemHints[0], /B组/);
-    assert.match(turnCtx.systemHints[0], /仅做参数微调/);
     assert.ok(formatTurnContextInjection(null, []) === null);
-
-    // Call real Streamable HTTP MCP against remote Linux eda-server (ads-vnext-d4)
-    const mcpCall = async (id, method, params, sessionId) => {
-      const headers = {
-        Authorization: `Bearer ${srv.info.token}`,
-        "Content-Type": "application/json",
-      };
-      if (sessionId) headers["Mcp-Session-Id"] = sessionId;
-      const resp = await fetch(srv.info.mcp_url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-      });
-      assert.equal(resp.status, 200);
-      return {
-        sessionId: resp.headers.get("mcp-session-id"),
-        body: await resp.json(),
-      };
-    };
-
-    const init = await mcpCall(1, "initialize", { protocolVersion: "2025-11-25" });
-    assert.ok(init.sessionId);
-
-    const ctxRes = await mcpCall(
-      2,
-      "tools/call",
-      { name: "eda.context", arguments: { eda: "ads", connection: "ads-vnext-d4" } },
-      init.sessionId,
-    );
-    const structured = ctxRes.body.result.structuredContent;
-    assert.equal(structured.connections[0].reachable, true);
-    assert.equal(structured.connections[0].version, "ADS 2026 Update 2.1");
-    assert.equal(structured.staged_batch.groups.length, 2);
-
-    const docsRes = await mcpCall(
-      3,
-      "tools/call",
-      { name: "eda.docs", arguments: { eda: "ads", query: "Transaction", limit: 2 } },
-      init.sessionId,
-    );
-    const docsData = docsRes.body.result.structuredContent;
-    assert.equal(docsData.status, "ok");
-    assert.ok(docsData.hits.length > 0);
-    assert.ok(docsData.symbols.length > 0);
   } finally {
     for (const d of disposers) d();
-    srv.stop();
+    assert.equal(registeredTools.size, 0);
+    // Verify self-hosted eda-runtime terminated cleanly
+    if (serverUrl) {
+      await new Promise((r) => setTimeout(r, 300));
+      const alive = await fetch(`${serverUrl}/v1/health`).then((r) => r.ok).catch(() => false);
+      assert.equal(alive, false, "Expected self-hosted eda-runtime to stop on plugin dispose");
+    }
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 });

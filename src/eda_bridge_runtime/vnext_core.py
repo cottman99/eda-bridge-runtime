@@ -352,6 +352,8 @@ class VNextControlPlane:
                     data = _extract_data(resp.to_dict())
                     view["reachable"] = True
                     view["active_session"] = data.get("active_session")
+                    if "live_sessions" in data:
+                        view["live_sessions"] = data.get("live_sessions")
                     view["version"] = data.get("version")
                     fps = data.get("fingerprints") or {}
                     if isinstance(fps, Mapping):

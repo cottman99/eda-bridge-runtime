@@ -124,6 +124,20 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=18765)
     serve.add_argument("--token")
     serve.add_argument("--sync-interval", type=float, default=1.5)
+    connect = sub.add_parser(
+        "connect",
+        help="Auto-discover and zero-dep SSH provision local or remote EDA hosts.",
+    )
+    connect.add_argument("--registry", type=Path)
+    connect_target = connect.add_mutually_exclusive_group(required=True)
+    connect_target.add_argument(
+        "--local", action="store_true", help="Connect locally installed ADS/AEDT."
+    )
+    connect_target.add_argument("--ssh", metavar="HOST", help="SSH host (e.g. user@eda-server).")
+    connect.add_argument("--remote-dir", default="~/.eda-bridge-vnext")
+    connect.add_argument("--ssh-option", action="append", default=[])
+    connect.add_argument("--prefix", help="Optional connection_id prefix.")
+    connect.add_argument("--no-verify", action="store_true")
     hook = sub.add_parser("hook")
     hook_sub = hook.add_subparsers(dest="hook_command", required=True)
     for phase in ("codex-pre-tool-use", "codex-post-tool-use"):
@@ -304,6 +318,23 @@ def main(argv: list[str] | None = None) -> int:
             token=args.token,
             sync_interval_seconds=args.sync_interval,
         )
+        return 0
+    if args.command == "connect":
+        from .provisioner import connect_local_targets, provision_ssh_host
+
+        registry = ConnectionRegistry(args.registry)
+        if args.local:
+            result = connect_local_targets(registry)
+        else:
+            result = provision_ssh_host(
+                args.ssh,
+                registry=registry,
+                remote_dir=args.remote_dir,
+                ssh_options=tuple(args.ssh_option),
+                verify=not args.no_verify,
+                connection_prefix=args.prefix,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "hook":
         from .agent_audit import record_codex_hook

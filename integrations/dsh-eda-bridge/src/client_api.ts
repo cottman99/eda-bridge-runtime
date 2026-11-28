@@ -1,4 +1,4 @@
-import type { StagedBatch, VNextJob, VNextServerInfo } from "./types.ts";
+import type { EdaTarget, StagedBatch, VNextJob, VNextServerInfo } from "./types.ts";
 
 export interface RuntimeEvent {
   event: string;
@@ -8,6 +8,8 @@ export interface RuntimeEvent {
 export class EdaLocalApiClient {
   readonly apiUrl: string;
   readonly token: string;
+  private mcpSessionId: string | null = null;
+  private rpcSeq = 1;
 
   constructor(apiUrl: string, token: string) {
     this.apiUrl = apiUrl.replace(/\/+$/, "");
@@ -27,6 +29,41 @@ export class EdaLocalApiClient {
     return parsed as T;
   }
 
+  async mcpRequest(method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.token}`,
+      "Content-Type": "application/json",
+    };
+    if (this.mcpSessionId) headers["Mcp-Session-Id"] = this.mcpSessionId;
+    const resp = await fetch(`${this.apiUrl}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: this.rpcSeq++, method, params }),
+    });
+    const sid = resp.headers.get("mcp-session-id");
+    if (sid) this.mcpSessionId = sid;
+    const payload = (await resp.json()) as Record<string, any>;
+    if (!resp.ok || payload.error) {
+      throw new Error(String(payload?.error?.message || `MCP HTTP ${resp.status}`));
+    }
+    return (payload.result ?? {}) as Record<string, unknown>;
+  }
+
+  fetchTargets(): Promise<{ targets: EdaTarget[]; local: Record<string, unknown> }> {
+    return this.req("/v1/targets");
+  }
+  connectTarget(payload: {
+    kind: "local" | "ssh";
+    host?: string;
+    remote_dir?: string;
+    connection_prefix?: string;
+    verify?: boolean;
+  }): Promise<Record<string, unknown>> {
+    return this.req("/v1/targets/connect", { method: "POST", body: JSON.stringify(payload) });
+  }
+  removeTarget(connectionId: string): Promise<{ removed: boolean; connection_id: string }> {
+    return this.req(`/v1/targets/${encodeURIComponent(connectionId)}`, { method: "DELETE" });
+  }
   fetchStaging(sync = false): Promise<StagedBatch> {
     return this.req(`/v1/staging${sync ? "?sync=1" : ""}`);
   }
@@ -97,7 +134,9 @@ export async function discoverLocalServer(statePath?: string): Promise<VNextServ
     const [fs, os, path] = await Promise.all([import("node:fs/promises"), import("node:os"), import("node:path")]);
     const home = process.env.EDA_RUNTIME_HOME || path.join(os.homedir(), ".eda-bridge-runtime");
     const info = JSON.parse(await fs.readFile(statePath || path.join(home, "vnext-server.json"), "utf8")) as VNextServerInfo;
-    return info?.api_url && info?.token ? info : null;
+    if (!info?.api_url || !info?.token) return null;
+    const probe = await fetch(`${info.api_url.replace(/\/+$/, "")}/v1/health`).catch(() => null);
+    return probe?.ok ? info : null;
   } catch {
     return null;
   }

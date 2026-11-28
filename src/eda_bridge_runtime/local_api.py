@@ -17,6 +17,7 @@ from typing import Any
 from ._version import __version__
 from .connections import ConnectionRegistry, runtime_home
 from .protocol import new_id, utc_now
+from .provisioner import connect_local_targets, discover_local_targets, provision_ssh_host
 from .vnext_core import VNextControlPlane, VNextMCPHandler
 
 DEFAULT_HOST = "127.0.0.1"
@@ -255,6 +256,17 @@ class VNextHTTPServer:
                     if path == "/v1/events":
                         self._serve_sse(query)
                         return
+                    if path == "/v1/targets":
+                        self._send_json(
+                            200,
+                            {
+                                "targets": [
+                                    item.to_dict() for item in outer.control.registry.list()
+                                ],
+                                "local": discover_local_targets(),
+                            },
+                        )
+                        return
                     if path == "/v1/context":
                         eda = (query.get("eda") or [None])[0]
                         conn = (query.get("connection") or [None])[0]
@@ -291,6 +303,34 @@ class VNextHTTPServer:
                     body = self._read_json_body()
                     if path == "/mcp":
                         self._handle_mcp_post(body)
+                        return
+                    if path == "/v1/targets/connect":
+                        kind = str(body.get("kind") or ("ssh" if body.get("host") else "local"))
+                        if kind == "local":
+                            result = connect_local_targets(outer.control.registry)
+                        elif kind == "ssh":
+                            host = str(body.get("host") or "").strip()
+                            if not host:
+                                raise ValueError("host is required for kind='ssh'")
+                            result = provision_ssh_host(
+                                host,
+                                registry=outer.control.registry,
+                                remote_dir=str(body.get("remote_dir") or "~/.eda-bridge-vnext"),
+                                ssh_options=tuple(body.get("ssh_options") or ()),
+                                verify=bool(body.get("verify", True)),
+                                connection_prefix=body.get("connection_prefix"),
+                            )
+                        else:
+                            raise ValueError(f"Unsupported target kind: {kind!r}")
+                        outer.control.events.publish(
+                            "targets.updated",
+                            {
+                                "targets": [
+                                    item.to_dict() for item in outer.control.registry.list()
+                                ]
+                            },
+                        )
+                        self._send_json(200, result)
                         return
                     if path == "/v1/staging/groups":
                         result = outer.control.staging.upsert_group(body)
@@ -352,6 +392,24 @@ class VNextHTTPServer:
                             with outer._sessions_lock:
                                 outer._mcp_sessions.pop(sid, None)
                         self._send_empty(204)
+                        return
+                    if path.startswith("/v1/targets/"):
+                        conn_id = urllib.parse.unquote(path[len("/v1/targets/") :]).strip("/")
+                        removed = outer.control.registry.remove(conn_id)
+                        if removed:
+                            outer.control._drop_transport(conn_id)
+                            outer.control.events.publish(
+                                "targets.updated",
+                                {
+                                    "targets": [
+                                        item.to_dict() for item in outer.control.registry.list()
+                                    ]
+                                },
+                            )
+                        self._send_json(
+                            200 if removed else 404,
+                            {"removed": removed, "connection_id": conn_id},
+                        )
                         return
                     if path == "/v1/staging":
                         batch = outer.control.staging.clear()

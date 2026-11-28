@@ -53,6 +53,14 @@ export interface VNextJob {
   updated_at?: string;
 }
 
+export interface EdaTarget {
+  connection_id: string;
+  eda: string;
+  kind: "local" | "ssh";
+  host?: string | null;
+  command: string[];
+}
+
 export interface VNextServerInfo {
   host: string;
   port: number;
@@ -69,4 +77,10 @@ export interface DshPluginConfig {
   token?: string;
   serverStatePath?: string;
   autoInjectContext?: boolean;
+  autoStartRuntime?: boolean;
+  pythonBin?: string;
+  pythonPath?: string;
+  registryPath?: string;
+  runtimeHome?: string;
+  syncInterval?: number;
 }
