@@ -1,0 +1,19 @@
+# Drop-in patch entries for E:\DeepSeekHarnessData\home\profiles\desktop\cordis.patch.yml
+# Start local Runtime first:
+#   eda-runtime serve --port 18765 --token <EDA_VNEXT_TOKEN>
+#
+- id: mcp-eda-vnext
+  name: "@deepseek-ai/dsh-mcp-client"
+  config:
+    serverName: eda
+    transport: streamable-http
+    url: http://127.0.0.1:18765/mcp
+    headers:
+      Authorization: !!js '`Bearer ${process.env.EDA_VNEXT_TOKEN || ""}`'
+
+- id: eda-bridge-shell
+  name: "@eda-bridge-runtime/dsh-eda-bridge"
+  config:
+    apiUrl: http://127.0.0.1:18765
+    token: !!js process.env.EDA_VNEXT_TOKEN || ""
+    autoInjectContext: true

@@ -1,0 +1,22 @@
+{
+  "name": "@eda-bridge-runtime/dsh-eda-bridge",
+  "version": "0.2.0-vnext.1",
+  "private": true,
+  "description": "Thin Cordis plugin shell connecting DeepSeek Harness to EDA Bridge vNext Runtime",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client/index.tsx"
+  },
+  "dsh": {
+    "client": "./src/client/index.tsx"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

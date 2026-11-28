@@ -434,8 +434,21 @@ class VNextControlPlane:
             )
             if resp.status == "passed":
                 data = _extract_data(resp.to_dict())
-                version = data.get("version") or data.get("ads_version") or data.get("aedt_version")
-                raw_hits = data.get("results") or data.get("hits") or []
+                if isinstance(data.get("bridge"), Mapping):
+                    data = dict(data["bridge"])
+                version = (
+                    data.get("version")
+                    or data.get("ads_version")
+                    or data.get("aedt_version")
+                    or (data.get("instance") or {}).get("product_version")
+                )
+                raw_hits = (
+                    data.get("results")
+                    or data.get("hits")
+                    or data.get("matches")
+                    or data.get("items")
+                    or []
+                )
                 if isinstance(raw_hits, list):
                     hits = raw_hits[:limit]
                 raw_snippets = data.get("snippets") or []
@@ -453,9 +466,21 @@ class VNextControlPlane:
             )
             if resp.status == "passed":
                 data = _extract_data(resp.to_dict())
+                if isinstance(data.get("bridge"), Mapping):
+                    data = dict(data["bridge"])
                 if not version:
-                    version = data.get("version") or data.get("sdk_version")
-                raw_syms = data.get("symbols") or data.get("matches") or data.get("results") or []
+                    version = (
+                        data.get("version")
+                        or data.get("sdk_version")
+                        or (data.get("instance") or {}).get("product_version")
+                    )
+                raw_syms = (
+                    data.get("symbols")
+                    or data.get("matches")
+                    or data.get("results")
+                    or data.get("items")
+                    or []
+                )
                 if isinstance(raw_syms, list):
                     symbols = raw_syms[:limit]
                 elif data.get("signature") or data.get("docstring"):
@@ -929,6 +954,9 @@ class VNextControlPlane:
             "metrics": payload.get("metrics"),
             "artifacts": payload.get("artifacts", []),
             "evidence_paths": payload.get("evidence_paths", []),
+            "program_result": payload.get("program_result"),
+            "validation_result": payload.get("validation_result"),
+            **({"error": payload["error"]} if payload.get("error") else {}),
             "updated_at": record["updated_at"],
             **extra,
         }
