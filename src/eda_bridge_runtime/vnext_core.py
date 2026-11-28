@@ -600,7 +600,7 @@ class VNextControlPlane:
                 "validation_result": payload.get("validation_result"),
             }
 
-        patch_id = new_id("patch")[:24]
+        patch_id = "patch_" + idempotency_key[-16:]
         inferred_workspace = workspace or next(
             (str(g.get("workspace")) for g in relevant_groups if g.get("workspace")),
             None,
