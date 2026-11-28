@@ -1,0 +1,585 @@
+"""Phase 1 acceptance tests: 4-primitive vNext MCP, local HTTP/SSE, staging sync, and rollback."""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from eda_bridge_runtime.connections import ConnectionRegistry, ConnectionSpec
+from eda_bridge_runtime.local_api import VNextHTTPServer
+from eda_bridge_runtime.protocol import RequestEnvelope, ResponseEnvelope
+from eda_bridge_runtime.transport import Transport
+from eda_bridge_runtime.vnext_core import (
+    VNextControlPlane,
+    serve_vnext_stdio,
+)
+
+
+class MockRemoteAdapter(Transport):
+    """Simulates a remote Linux eda-server vendor Bridge over SSH."""
+
+    def __init__(self, *, eda: str, rollback_mode: str = "transaction") -> None:
+        self.eda = eda
+        self.rollback_mode = rollback_mode
+        self.live_fingerprint = "sha256:fp_initial_001"
+        self.remote_batch: dict[str, Any] = {"state": "collecting", "groups": [], "global_note": ""}
+        self.run_calls: list[RequestEnvelope] = []
+        self.rollback_calls: list[RequestEnvelope] = []
+        self.poll_count = 0
+
+    def request(self, request: RequestEnvelope) -> ResponseEnvelope:
+        op = request.operation
+        if op == "vnext.context":
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={
+                    "data": {
+                        "version": "ADS 2026 Update 2.1" if self.eda == "ads" else "AEDT 2026 R1",
+                        "active_session": {
+                            "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                            "cellview": "lib:coupler:layout",
+                            "display": ":4",
+                        },
+                        "fingerprints": {
+                            "/home/pfli/eda/vnext-sandbox/MyRF_wrk|lib:coupler:layout": (
+                                self.live_fingerprint
+                            )
+                        },
+                        "staged_batch": self.remote_batch,
+                    }
+                },
+            )
+        if op == "docs.query":
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={
+                    "data": {
+                        "version": "ADS 2026 Update 2.1",
+                        "results": [
+                            {
+                                "title": "de.db_uu.Transaction",
+                                "domain": "python",
+                                "excerpt": "Wrap layout edits in db_uu.Transaction(design, label).",
+                            }
+                        ],
+                        "snippets": ["with api.db.Transaction(design, 'edit') as tx: tx.commit()"],
+                    }
+                },
+            )
+        if op == "docs.symbol":
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={
+                    "data": {
+                        "version": "ADS 2026 Update 2.1",
+                        "symbols": [
+                            {
+                                "name": "keysight.ads.de.db_uu.Transaction",
+                                "signature": "(design, label: str)",
+                            }
+                        ],
+                    }
+                },
+            )
+        if op == "vnext.run":
+            self.run_calls.append(request)
+            mode = request.payload["mode"]
+            if mode == "live_patch":
+                return ResponseEnvelope(
+                    request_id=request.request_id,
+                    run_id=request.run_id,
+                    status="passed",
+                    result={
+                        "data": {
+                            "state": "passed",
+                            "patch_id": request.payload["patch_id"],
+                            "diff_summary": "Updated M4 trace width by +2 um on RF_IN",
+                            "rollback_mode": self.rollback_mode,
+                            "rollback_ready": self.rollback_mode != "none",
+                            "program_result": {"updated_shapes": 2},
+                            "validation_result": {"status": "passed"},
+                            "workspace": request.payload.get("workspace"),
+                            "cellview": request.payload.get("cellview"),
+                        }
+                    },
+                )
+            # copy_solve starts async durable job
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="accepted",
+                result={
+                    "data": {
+                        "state": "running",
+                        "remote_job_id": "remote_job_hfss_001",
+                        "diff_summary": "Launched copy_solve on sibling copy",
+                        "rollback_mode": "none",
+                        "rollback_ready": False,
+                    }
+                },
+            )
+        if op == "vnext.job_status":
+            self.poll_count += 1
+            if self.poll_count < 2:
+                return ResponseEnvelope(
+                    request_id=request.request_id,
+                    run_id=request.run_id,
+                    status="passed",
+                    result={"data": {"state": "running", "metrics": {"progress_pct": 55}}},
+                )
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={
+                    "data": {
+                        "state": "passed",
+                        "metrics": {"s11_db_min": -21.4, "s21_db": -0.32},
+                        "evidence_paths": ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"],
+                    }
+                },
+            )
+        if op == "vnext.rollback":
+            self.rollback_calls.append(request)
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={
+                    "data": {
+                        "rolled_back": True,
+                        "rollback_mode": request.payload["rollback_mode"],
+                        "elapsed_ms": 18.4,
+                    }
+                },
+            )
+        return ResponseEnvelope(
+            request_id=request.request_id,
+            run_id=request.run_id,
+            status="failed",
+            error={"code": "unsupported_op", "message": f"unexpected op {op}"},
+        )
+
+    def close(self) -> None:
+        return None
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    token: str | None = None,
+    body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict[str, Any]]:
+    req_headers = dict(headers or {})
+    if token is not None:
+        req_headers["Authorization"] = f"Bearer {token}"
+    raw = None
+    if body is not None:
+        raw = json.dumps(body).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=raw, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            text = resp.read().decode("utf-8")
+            return resp.status, dict(resp.headers.items()), json.loads(text) if text else {}
+    except urllib.error.HTTPError as exc:
+        text = exc.read().decode("utf-8")
+        return exc.code, dict(exc.headers.items()), json.loads(text) if text else {}
+
+
+def _make_setup(tmp_path: Path, *, rollback_mode: str = "transaction"):
+    reg_path = tmp_path / "connections.json"
+    registry = ConnectionRegistry(reg_path)
+    registry.upsert(
+        ConnectionSpec(
+            connection_id="ads-display4",
+            eda="keysight-ads",
+            kind="ssh",
+            host="eda-server",
+            command=("ads-agent", "runtime", "serve"),
+        )
+    )
+    registry.upsert(
+        ConnectionSpec(
+            connection_id="ansys-display4",
+            eda="ansys-electronics-desktop",
+            kind="ssh",
+            host="eda-server",
+            command=("ansysem-agent", "runtime", "serve"),
+        )
+    )
+    adapters = {
+        "ads-display4": MockRemoteAdapter(eda="ads", rollback_mode=rollback_mode),
+        "ansys-display4": MockRemoteAdapter(eda="ansysem", rollback_mode="none"),
+    }
+    control = VNextControlPlane(
+        registry=registry,
+        state_dir=tmp_path / "state",
+        transport_factory=lambda spec: adapters[spec.connection_id],
+    )
+    return control, adapters, reg_path
+
+
+def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
+    control, adapters, _ = _make_setup(tmp_path)
+    server = VNextHTTPServer(control, port=0, state_path=tmp_path / "vnext-server.json")
+    info = server.start(write_state=True)
+    token = info["token"]
+
+    sse_events: list[tuple[str, dict[str, Any]]] = []
+    sse_ready = threading.Event()
+    sse_stop = threading.Event()
+
+    def _read_sse() -> None:
+        req = urllib.request.Request(f"{info['sse_url']}?token={token}")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            event_name = ""
+            for raw_line in resp:
+                line = raw_line.decode("utf-8").rstrip("\r\n")
+                if line.startswith("event: "):
+                    event_name = line[7:]
+                elif line.startswith("data: "):
+                    sse_events.append((event_name, json.loads(line[6:])))
+                    if event_name == "snapshot":
+                        sse_ready.set()
+                    if event_name == "patch.rolled_back" or sse_stop.is_set():
+                        break
+
+    sse_thread = threading.Thread(target=_read_sse, daemon=True)
+    sse_thread.start()
+    assert sse_ready.wait(timeout=5)
+
+    try:
+        # 1. Auth gate
+        status, _, _ = _http_json(f"{info['api_url']}/v1/staging")
+        assert status == 401
+
+        # 2. Stage Group A and Group B via local HTTP API
+        s1, _, g1 = _http_json(
+            f"{info['api_url']}/v1/staging/groups",
+            method="POST",
+            token=token,
+            body={
+                "eda": "ads",
+                "connection_id": "ads-display4",
+                "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                "cellview": "lib:coupler:layout",
+                "cellview_fingerprint": "sha256:fp_initial_001",
+                "selection": [{"id": "obj_1", "type": "polygon", "layer": "M4", "net": "RF_IN"}],
+                "bbox_uu": [10.0, 20.0, 80.0, 40.0],
+                "note": "线宽微调 +2 um",
+            },
+        )
+        assert s1 == 200
+        assert g1["group"]["label"] == "A组"
+
+        s2, _, g2 = _http_json(
+            f"{info['api_url']}/v1/staging/groups",
+            method="POST",
+            token=token,
+            body={
+                "eda": "ads",
+                "connection_id": "ads-display4",
+                "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                "cellview": "lib:coupler:layout",
+                "cellview_fingerprint": "sha256:fp_initial_001",
+                "selection": [{"id": "obj_2", "type": "pin", "layer": "M4", "net": "RF_OUT"}],
+                "note": "保持耦合间距不变",
+            },
+        )
+        assert s2 == 200
+        assert g2["group"]["label"] == "B组"
+
+        # 3. Dispatch batch
+        sd, _, disp = _http_json(
+            f"{info['api_url']}/v1/staging/dispatch",
+            method="POST",
+            token=token,
+            body={"global_note": "先做实时版图微调，不跑全波 EM"},
+        )
+        assert sd == 200
+        assert disp["batch"]["state"] == "dispatched"
+        assert len(disp["batch"]["groups"]) == 2
+
+        # 4. Stateful Streamable HTTP MCP: initialize + tools/list + prompts/get
+        si, hdrs, init_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            body={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-11-25"},
+            },
+        )
+        assert si == 200
+        session_id = hdrs.get("Mcp-Session-Id")
+        assert session_id
+
+        _, _, list_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        )
+        assert [t["name"] for t in list_res["result"]["tools"]] == [
+            "eda.context",
+            "eda.docs",
+            "eda.run",
+            "eda.job",
+        ]
+
+        _, _, prompt_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "prompts/get",
+                "params": {"name": "ads-minimal"},
+            },
+        )
+        assert "eda.docs" in prompt_res["result"]["messages"][0]["content"]["text"]
+
+        # 5. eda.context sees both staged groups and zero drift
+        _, _, ctx_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "eda.context", "arguments": {"eda": "ads"}},
+            },
+        )
+        ctx = ctx_res["result"]["structuredContent"]
+        assert len(ctx["staged_batch"]["groups"]) == 2
+        assert ctx["drift_warnings"] == []
+
+        # 6. eda.docs returns both docs hits and static SDK symbols
+        _, _, doc_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "eda.docs", "arguments": {"eda": "ads", "query": "Transaction"}},
+            },
+        )
+        docs = doc_res["result"]["structuredContent"]
+        assert docs["hits"] and docs["symbols"]
+
+        # 7. eda.run(live_patch) + automatic deduplication
+        code = "def run(api, context):\n    return {'ok': True}\n"
+        _, _, run_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.run",
+                    "arguments": {
+                        "eda": "ads",
+                        "mode": "live_patch",
+                        "summary": "Widen M4 trace by 2 um",
+                        "code": code,
+                    },
+                },
+            },
+        )
+        run_data = run_res["result"]["structuredContent"]
+        assert run_data["status"] == "passed"
+        assert run_data["rollback_mode"] == "transaction"
+        assert run_data["rollback_ready"] is True
+        job_id = run_data["job_id"]
+
+        # Replay same code/batch -> deduplicated without invoking remote adapter twice
+        _, _, run_dup = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.run",
+                    "arguments": {
+                        "eda": "ads",
+                        "mode": "live_patch",
+                        "summary": "Widen M4 trace by 2 um",
+                        "code": code,
+                    },
+                },
+            },
+        )
+        assert run_dup["result"]["structuredContent"]["deduplicated"] is True
+        assert len(adapters["ads-display4"].run_calls) == 1
+
+        # 8. Rollback via eda.job(action="rollback")
+        _, _, rb_res = _http_json(
+            info["mcp_url"],
+            method="POST",
+            token=token,
+            headers={"Mcp-Session-Id": session_id},
+            body={
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.job",
+                    "arguments": {"job_id": job_id, "action": "rollback"},
+                },
+            },
+        )
+        rb_data = rb_res["result"]["structuredContent"]
+        assert rb_data["rolled_back"] is True
+        assert rb_data["state"] == "rolled_back"
+        assert len(adapters["ads-display4"].rollback_calls) == 1
+
+        sse_thread.join(timeout=5)
+        seen_names = [name for name, _ in sse_events]
+        assert "snapshot" in seen_names
+        assert "staging.updated" in seen_names
+        assert "staging.dispatched" in seen_names
+        assert "patch.ready" in seen_names
+        assert "patch.rolled_back" in seen_names
+    finally:
+        sse_stop.set()
+        server.stop()
+        control.close()
+
+
+def test_phase1_remote_staging_sync_drift_and_copy_solve(tmp_path: Path) -> None:
+    control, adapters, _ = _make_setup(tmp_path, rollback_mode="none")
+    try:
+        # Simulate Linux eda-server ADS popover writing Group A directly on the remote host
+        adapters["ads-display4"].remote_batch = {
+            "state": "dispatched",
+            "global_note": "Remote staged from DISPLAY=:4",
+            "groups": [
+                {
+                    "group_id": "remote_G1",
+                    "label": "A组",
+                    "eda": "ads",
+                    "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                    "cellview": "lib:coupler:layout",
+                    "cellview_fingerprint": "sha256:fp_initial_001",
+                    "selection": [
+                        {"id": "poly_9", "type": "polygon", "layer": "M4", "net": "RF_IN"}
+                    ],
+                    "note": "从远端 Linux 浮窗标注",
+                    "updated_at": "2026-11-28T13:40:00.000+00:00",
+                }
+            ],
+        }
+        ctx = control.context(eda="ads")
+        assert ctx["staged_batch"]["state"] == "dispatched"
+        assert len(ctx["staged_batch"]["groups"]) == 1
+        gid = ctx["staged_batch"]["groups"][0]["group_id"]
+
+        # Simulate design drift on remote ADS -> eda.run MUST refuse before mutating
+        adapters["ads-display4"].live_fingerprint = "sha256:fp_DRIFTED_999"
+        drift_run = control.run(
+            eda="ads",
+            mode="live_patch",
+            summary="Should stop on drift",
+            code="def run(api, context):\n    return {'ok': True}\n",
+        )
+        assert drift_run["status"] == "failed"
+        assert drift_run["error"]["code"] == "fingerprint_drift"
+        assert len(adapters["ads-display4"].run_calls) == 0
+
+        # Deleting the group prevents resurrection on subsequent remote sync
+        removed, _ = control.staging.delete_group(gid)
+        assert removed is True
+        ctx_after = control.context(eda="ads")
+        assert ctx_after["staged_batch"]["groups"] == []
+
+        # Honest rollback_mode="none" refuses automatic rollback
+        adapters["ads-display4"].live_fingerprint = "sha256:fp_initial_001"
+        no_rb = control.run(
+            eda="ads",
+            mode="live_patch",
+            summary="Irreversible live op",
+            code="def run(api, context):\n    return {'ok': True}\n",
+        )
+        assert no_rb["rollback_mode"] == "none"
+        assert no_rb["rollback_ready"] is False
+        rb_attempt = control.job(job_id=no_rb["job_id"], action="rollback")
+        assert rb_attempt["status"] == "failed"
+        assert rb_attempt["error"]["code"] == "rollback_unavailable"
+
+        # copy_solve durable polling on AnsysEM returns final S-parameter evidence
+        solve = control.run(
+            eda="ansysem",
+            mode="copy_solve",
+            summary="Solve 1-5 GHz S-parameters on sibling copy",
+            code="def run(api, context):\n    return {'solved': True}\n",
+        )
+        assert solve["status"] == "running"
+        done = control.job(job_id=solve["job_id"], action="wait", wait_seconds=5)
+        assert done["state"] == "passed"
+        assert done["metrics"]["s11_db_min"] == -21.4
+        assert done["evidence_paths"] == ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"]
+    finally:
+        control.close()
+
+
+def test_phase1_stdio_mcp_smoke_for_codex_and_pi(tmp_path: Path) -> None:
+    _, _, reg_path = _make_setup(tmp_path)
+    req_lines = (
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "prompts/list"}),
+            ]
+        )
+        + "\n"
+    )
+    out = io.StringIO()
+    serve_vnext_stdio(
+        registry=ConnectionRegistry(reg_path),
+        input_stream=io.StringIO(req_lines),
+        output_stream=out,
+    )
+    replies = [json.loads(line) for line in out.getvalue().strip().splitlines()]
+    assert len(replies) == 3
+    assert [t["name"] for t in replies[1]["result"]["tools"]] == [
+        "eda.context",
+        "eda.docs",
+        "eda.run",
+        "eda.job",
+    ]
+    assert [p["name"] for p in replies[2]["result"]["prompts"]] == [
+        "ads-minimal",
+        "ansysem-minimal",
+    ]

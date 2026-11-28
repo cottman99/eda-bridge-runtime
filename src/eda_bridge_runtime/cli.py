@@ -113,6 +113,17 @@ def _parser() -> argparse.ArgumentParser:
     mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_sub.add_parser("serve")
     mcp_serve.add_argument("--registry", type=Path)
+    mcp_serve.add_argument(
+        "--surface",
+        choices=("vnext", "legacy"),
+        default="legacy",
+        help="MCP tool surface: vnext (4 minimal primitives) or legacy (12 tools).",
+    )
+    serve = sub.add_parser("serve")
+    serve.add_argument("--registry", type=Path)
+    serve.add_argument("--port", type=int, default=18765)
+    serve.add_argument("--token")
+    serve.add_argument("--sync-interval", type=float, default=1.5)
     hook = sub.add_parser("hook")
     hook_sub = hook.add_subparsers(dest="hook_command", required=True)
     for phase in ("codex-pre-tool-use", "codex-post-tool-use"):
@@ -271,12 +282,27 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "ready", "connection": spec.to_dict()}, indent=2))
         return 0
     if args.command == "mcp" and args.mcp_command == "serve":
+        if getattr(args, "surface", "legacy") == "vnext":
+            from .vnext_core import serve_vnext_stdio
+
+            serve_vnext_stdio(registry=ConnectionRegistry(args.registry))
+            return 0
         from .agent_audit import default_agent_audit_path
         from .mcp_server import serve_mcp
 
         serve_mcp(
             registry=ConnectionRegistry(args.registry),
             audit_database=default_agent_audit_path(),
+        )
+        return 0
+    if args.command == "serve":
+        from .local_api import run_vnext_server
+
+        run_vnext_server(
+            registry=ConnectionRegistry(args.registry),
+            port=args.port,
+            token=args.token,
+            sync_interval_seconds=args.sync_interval,
         )
         return 0
     if args.command == "hook":

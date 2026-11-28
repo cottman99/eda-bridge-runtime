@@ -1,0 +1,484 @@
+"""Multi-group annotation staging queue, drift checking, and SSE event bus."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import queue
+import tempfile
+import threading
+from collections import deque
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .protocol import utc_now
+
+_EDA_ALIASES = {
+    "ads": "ads",
+    "keysight-ads": "ads",
+    "ansysem": "ansysem",
+    "ansys": "ansysem",
+    "ansys-electronics-desktop": "ansysem",
+    "aedt": "ansysem",
+    "hfss": "ansysem",
+}
+
+_CANONICAL_EDA_VENDOR = {
+    "ads": "keysight-ads",
+    "ansysem": "ansys-electronics-desktop",
+}
+
+
+def normalize_eda_short(value: str | None) -> str | None:
+    if value is None:
+        return None
+    key = str(value).strip().lower()
+    if not key:
+        return None
+    normalized = _EDA_ALIASES.get(key)
+    if normalized is None:
+        raise ValueError(f"unsupported eda identifier: {value!r}")
+    return normalized
+
+
+def eda_vendor_name(value: str | None) -> str | None:
+    short = normalize_eda_short(value)
+    return _CANONICAL_EDA_VENDOR[short] if short else None
+
+
+def _default_label(index: int) -> str:
+    if 0 <= index < 26:
+        return f"{chr(ord('A') + index)}组"
+    return f"G{index + 1}组"
+
+
+def _batch_id(seq: int) -> str:
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return f"batch_{day}_{seq:03d}"
+
+
+class EventBus:
+    """Thread-safe in-process pub/sub with bounded replay for SSE clients."""
+
+    def __init__(self, *, history_size: int = 128) -> None:
+        self._lock = threading.RLock()
+        self._seq = 0
+        self._history: deque[dict[str, Any]] = deque(maxlen=history_size)
+        self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
+
+    def publish(self, event_type: str, data: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._seq += 1
+            event = {
+                "id": self._seq,
+                "event": str(event_type),
+                "timestamp": utc_now(),
+                "data": copy.deepcopy(dict(data)),
+            }
+            self._history.append(event)
+            dead: list[queue.Queue[dict[str, Any]]] = []
+            for subscriber in list(self._subscribers):
+                try:
+                    subscriber.put_nowait(event)
+                except queue.Full:
+                    # Drop oldest item so a slow client never stalls Runtime.
+                    try:
+                        subscriber.get_nowait()
+                        subscriber.put_nowait(event)
+                    except Exception:
+                        dead.append(subscriber)
+            for subscriber in dead:
+                self._subscribers.discard(subscriber)
+            return copy.deepcopy(event)
+
+    def subscribe(self, *, last_event_id: int | None = None) -> queue.Queue[dict[str, Any]]:
+        sub: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=256)
+        with self._lock:
+            if last_event_id is not None:
+                for event in self._history:
+                    if int(event["id"]) > last_event_id:
+                        try:
+                            sub.put_nowait(copy.deepcopy(event))
+                        except queue.Full:
+                            break
+            self._subscribers.add(sub)
+        return sub
+
+    def unsubscribe(self, subscriber: queue.Queue[dict[str, Any]]) -> None:
+        with self._lock:
+            self._subscribers.discard(subscriber)
+
+    def recent(self, limit: int = 32) -> list[dict[str, Any]]:
+        with self._lock:
+            items = list(self._history)[-max(1, limit) :]
+            return copy.deepcopy(items)
+
+
+def _normalize_selection(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("selection must be a list of objects")
+    items: list[dict[str, Any]] = []
+    for entry in raw[:200]:
+        if not isinstance(entry, Mapping):
+            raise ValueError("each selection item must be an object")
+        items.append(copy.deepcopy(dict(entry)))
+    return items
+
+
+def _normalize_bbox(raw: Any) -> list[float] | None:
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, (list, tuple))
+        or len(raw) != 4
+        or any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in raw)
+    ):
+        raise ValueError("bbox_uu must be a 4-number array [x1, y1, x2, y2]")
+    return [float(v) for v in raw]
+
+
+class StagingStore:
+    """Thread-safe multi-group annotation staging queue with optional JSON persistence."""
+
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        event_bus: EventBus | None = None,
+    ) -> None:
+        self.path = Path(path) if path is not None else None
+        self.events = event_bus or EventBus()
+        self._lock = threading.RLock()
+        self._batch_seq = 1
+        self._group_seq = 0
+        self._dismissed_origins: set[tuple[str, str]] = set()
+        self._batch = self._fresh_batch()
+        self._load()
+
+    def _fresh_batch(self) -> dict[str, Any]:
+        now = utc_now()
+        return {
+            "batch_id": _batch_id(self._batch_seq),
+            "state": "collecting",
+            "global_note": "",
+            "groups": [],
+            "created_at": now,
+            "updated_at": now,
+            "dispatched_at": None,
+        }
+
+    def _load(self) -> None:
+        if self.path is None or not self.path.is_file():
+            return
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict) or not isinstance(data.get("batch"), dict):
+            return
+        self._batch_seq = max(1, int(data.get("batch_seq", 1)))
+        self._group_seq = max(0, int(data.get("group_seq", 0)))
+        self._dismissed_origins = {
+            (str(pair[0]), str(pair[1]))
+            for pair in data.get("dismissed_origins", [])
+            if isinstance(pair, list) and len(pair) == 2
+        }
+        self._batch = copy.deepcopy(data["batch"])
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": 1,
+            "batch_seq": self._batch_seq,
+            "group_seq": self._group_seq,
+            "dismissed_origins": sorted([list(p) for p in self._dismissed_origins])[-500:],
+            "batch": self._batch,
+        }
+        fd, tmp = tempfile.mkstemp(prefix="staging-", suffix=".json", dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False, indent=2)
+                stream.write("\n")
+            os.replace(tmp, self.path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._batch)
+
+    def upsert_group(self, data: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise ValueError("group payload must be an object")
+        eda = normalize_eda_short(str(data.get("eda") or "ads"))
+        workspace = str(data.get("workspace") or "").strip()
+        cellview = str(data.get("cellview") or "").strip()
+        fingerprint = str(data.get("cellview_fingerprint") or "").strip()
+        note = str(data.get("note") or "").strip()
+        connection_id = str(data.get("connection_id") or "").strip() or None
+        origin_group_id = str(data.get("origin_group_id") or "").strip() or None
+        selection = _normalize_selection(data.get("selection"))
+        bbox_uu = _normalize_bbox(data.get("bbox_uu"))
+        context_token = str(data.get("context_token") or "").strip() or None
+
+        with self._lock:
+            if self._batch.get("state") == "consumed":
+                self._batch_seq += 1
+                self._group_seq = 0
+                self._batch = self._fresh_batch()
+
+            groups: list[dict[str, Any]] = self._batch["groups"]
+            requested_id = str(data.get("group_id") or "").strip()
+            existing_index = None
+            if requested_id:
+                for idx, item in enumerate(groups):
+                    if item.get("group_id") == requested_id:
+                        existing_index = idx
+                        break
+            if existing_index is None and origin_group_id:
+                for idx, item in enumerate(groups):
+                    if (
+                        item.get("origin_group_id") == origin_group_id
+                        and item.get("connection_id") == connection_id
+                    ):
+                        existing_index = idx
+                        break
+
+            now = utc_now()
+            if existing_index is not None:
+                prior = groups[existing_index]
+                group_id = prior["group_id"]
+                label = str(
+                    data.get("label") or prior.get("label") or _default_label(existing_index)
+                )
+                created_at = prior.get("created_at") or now
+            else:
+                self._group_seq += 1
+                group_id = requested_id or f"G{self._group_seq}"
+                label = str(data.get("label") or _default_label(len(groups)))
+                created_at = now
+
+            record: dict[str, Any] = {
+                "group_id": group_id,
+                "label": label,
+                "eda": eda,
+                "connection_id": connection_id,
+                "workspace": workspace,
+                "cellview": cellview,
+                "cellview_fingerprint": fingerprint,
+                "selection": selection,
+                "bbox_uu": bbox_uu,
+                "note": note,
+                "created_at": created_at,
+                "updated_at": now,
+            }
+            if origin_group_id:
+                record["origin_group_id"] = origin_group_id
+            if context_token:
+                record["context_token"] = context_token
+
+            if existing_index is not None:
+                groups[existing_index] = record
+            else:
+                groups.append(record)
+
+            if data.get("global_note") is not None:
+                self._batch["global_note"] = str(data.get("global_note") or "").strip()
+            if self._batch["state"] == "dispatched":
+                # New edits reopen the batch for dispatch unless explicitly dispatched again.
+                self._batch["state"] = "collecting"
+                self._batch["dispatched_at"] = None
+            self._batch["updated_at"] = now
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+
+        self.events.publish(
+            "staging.updated",
+            {"action": "upsert_group", "group_id": record["group_id"], "batch": snapshot},
+        )
+        return {"group": copy.deepcopy(record), "batch": snapshot}
+
+    def set_global_note(self, note: str) -> dict[str, Any]:
+        with self._lock:
+            self._batch["global_note"] = str(note or "").strip()
+            self._batch["updated_at"] = utc_now()
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+        self.events.publish("staging.updated", {"action": "global_note", "batch": snapshot})
+        return snapshot
+
+    def delete_group(self, group_id: str) -> tuple[bool, dict[str, Any]]:
+        with self._lock:
+            remaining: list[dict[str, Any]] = []
+            removed = False
+            for item in self._batch["groups"]:
+                if item.get("group_id") == group_id:
+                    removed = True
+                    if item.get("connection_id") and item.get("origin_group_id"):
+                        self._dismissed_origins.add(
+                            (str(item["connection_id"]), str(item["origin_group_id"]))
+                        )
+                else:
+                    remaining.append(item)
+            self._batch["groups"] = remaining
+            if removed:
+                self._batch["updated_at"] = utc_now()
+                self._save()
+            snapshot = copy.deepcopy(self._batch)
+        if removed:
+            self.events.publish(
+                "staging.updated",
+                {"action": "delete_group", "group_id": group_id, "batch": snapshot},
+            )
+        return removed, snapshot
+
+    def clear(self) -> dict[str, Any]:
+        with self._lock:
+            for item in self._batch["groups"]:
+                if item.get("connection_id") and item.get("origin_group_id"):
+                    self._dismissed_origins.add(
+                        (str(item["connection_id"]), str(item["origin_group_id"]))
+                    )
+            self._batch_seq += 1
+            self._group_seq = 0
+            self._batch = self._fresh_batch()
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+        self.events.publish("staging.updated", {"action": "clear", "batch": snapshot})
+        return snapshot
+
+    def dispatch(self, *, global_note: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if not self._batch["groups"]:
+                raise ValueError("cannot dispatch an empty staging batch")
+            if global_note is not None:
+                self._batch["global_note"] = str(global_note).strip()
+            now = utc_now()
+            self._batch["state"] = "dispatched"
+            self._batch["dispatched_at"] = now
+            self._batch["updated_at"] = now
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+        self.events.publish("staging.dispatched", {"batch": snapshot})
+        return snapshot
+
+    def mark_consumed(self, batch_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if batch_id and self._batch.get("batch_id") != batch_id:
+                return copy.deepcopy(self._batch)
+            for item in self._batch["groups"]:
+                if item.get("connection_id") and item.get("origin_group_id"):
+                    self._dismissed_origins.add(
+                        (str(item["connection_id"]), str(item["origin_group_id"]))
+                    )
+            self._batch["state"] = "consumed"
+            self._batch["updated_at"] = utc_now()
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+        self.events.publish("staging.updated", {"action": "consumed", "batch": snapshot})
+        return snapshot
+
+    def merge_remote_batch(
+        self,
+        *,
+        connection_id: str,
+        eda: str,
+        remote_batch: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Synchronize groups staged on a remote EDA host into the local queue."""
+        remote_groups = remote_batch.get("groups") or []
+        if not isinstance(remote_groups, list):
+            return {"changed": False, "dispatched": False, "batch": self.snapshot()}
+
+        changed = False
+        with self._lock:
+            existing_by_origin = {
+                item.get("origin_group_id"): item
+                for item in self._batch["groups"]
+                if item.get("connection_id") == connection_id and item.get("origin_group_id")
+            }
+            for raw in remote_groups:
+                if not isinstance(raw, Mapping):
+                    continue
+                origin_id = str(raw.get("group_id") or raw.get("origin_group_id") or "").strip()
+                if not origin_id:
+                    continue
+                if (connection_id, origin_id) in self._dismissed_origins:
+                    continue
+                prior = existing_by_origin.get(origin_id)
+                if prior is not None and prior.get("updated_at") == raw.get("updated_at"):
+                    continue
+                payload = {
+                    **dict(raw),
+                    "eda": normalize_eda_short(str(raw.get("eda") or eda)),
+                    "connection_id": connection_id,
+                    "origin_group_id": origin_id,
+                }
+                payload.pop("group_id", None)
+                if prior is not None:
+                    payload["group_id"] = prior["group_id"]
+                self.upsert_group(payload)
+                changed = True
+
+            remote_note = str(remote_batch.get("global_note") or "").strip()
+            if remote_note and remote_note != self._batch.get("global_note"):
+                self.set_global_note(remote_note)
+                changed = True
+
+            should_dispatch = (
+                str(remote_batch.get("state") or "") == "dispatched"
+                and self._batch["groups"]
+                and self._batch.get("state") != "dispatched"
+            )
+        dispatched = False
+        if should_dispatch:
+            self.dispatch()
+            dispatched = True
+        return {"changed": changed, "dispatched": dispatched, "batch": self.snapshot()}
+
+    def check_drift(
+        self,
+        live_fingerprints: Mapping[tuple[str, str], str],
+        *,
+        connection_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return drift warnings where a staged group's fingerprint no longer matches live state."""
+        warnings: list[dict[str, Any]] = []
+        batch = self.snapshot()
+        for group in batch.get("groups", []):
+            if connection_id and group.get("connection_id") not in {None, connection_id}:
+                continue
+            expected = str(group.get("cellview_fingerprint") or "").strip()
+            if not expected:
+                continue
+            key = (str(group.get("workspace") or ""), str(group.get("cellview") or ""))
+            current = live_fingerprints.get(key)
+            if current is None and key[1]:
+                # Fallback match by cellview alone when workspace path formatting differs.
+                current = next(
+                    (fp for (ws, cv), fp in live_fingerprints.items() if cv == key[1]),
+                    None,
+                )
+            if current is None:
+                continue
+            if current != expected:
+                warnings.append(
+                    {
+                        "group_id": group.get("group_id"),
+                        "label": group.get("label"),
+                        "workspace": key[0],
+                        "cellview": key[1],
+                        "reason": "cellview_fingerprint_changed",
+                        "expected_fingerprint": expected,
+                        "current_fingerprint": current,
+                    }
+                )
+        return warnings

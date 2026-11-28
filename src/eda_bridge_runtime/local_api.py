@@ -1,0 +1,457 @@
+"""Loopback HTTP + SSE + Stateful Streamable HTTP MCP server for EDA Bridge vNext."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import queue
+import secrets
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from ._version import __version__
+from .connections import ConnectionRegistry, runtime_home
+from .protocol import new_id, utc_now
+from .vnext_core import VNextControlPlane, VNextMCPHandler
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 18765
+MAX_BODY_BYTES = 4 * 1024 * 1024
+
+
+def default_server_state_path() -> Path:
+    return runtime_home() / "vnext-server.json"
+
+
+def _allowed_origin(origin: str | None) -> str | None:
+    if not origin:
+        return None
+    if origin == "null":
+        return "null"
+    parsed = urllib.parse.urlparse(origin)
+    if parsed.scheme in {"http", "https"} and parsed.hostname in {"127.0.0.1", "localhost"}:
+        return origin
+    return None
+
+
+class VNextHTTPServer:
+    """Stdlib-only loopback server hosting /v1/* Staging/SSE API and /mcp Streamable HTTP."""
+
+    def __init__(
+        self,
+        control: VNextControlPlane,
+        *,
+        host: str = DEFAULT_HOST,
+        port: int = DEFAULT_PORT,
+        token: str | None = None,
+        state_path: str | Path | None = None,
+        sync_interval_seconds: float = 0.0,
+    ) -> None:
+        if host != "127.0.0.1":
+            raise ValueError("vNext local API must bind strictly to 127.0.0.1")
+        self.control = control
+        self.mcp = VNextMCPHandler(control)
+        self.host = host
+        self.token = token or os.environ.get("EDA_VNEXT_TOKEN") or secrets.token_hex(24)
+        self.state_path = (
+            Path(state_path) if state_path is not None else default_server_state_path()
+        )
+        self.sync_interval_seconds = max(0.0, float(sync_interval_seconds))
+        self._mcp_sessions: dict[str, dict[str, Any]] = {}
+        self._sessions_lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._sync_thread: threading.Thread | None = None
+        self._server_thread: threading.Thread | None = None
+        self._started_at: str | None = None
+        self._httpd = ThreadingHTTPServer((host, int(port)), self._make_handler())
+        self._httpd.daemon_threads = True
+        self.port: int = int(self._httpd.server_address[1])
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    @property
+    def mcp_url(self) -> str:
+        return f"{self.base_url}/mcp"
+
+    @property
+    def sse_url(self) -> str:
+        return f"{self.base_url}/v1/events"
+
+    def start(self, *, write_state: bool = True) -> dict[str, Any]:
+        self._started_at = utc_now()
+        self._stop_event.clear()
+        self._server_thread = threading.Thread(
+            target=self._httpd.serve_forever,
+            kwargs={"poll_interval": 0.2},
+            name="eda-vnext-http",
+            daemon=True,
+        )
+        self._server_thread.start()
+        if self.sync_interval_seconds > 0:
+            self._sync_thread = threading.Thread(
+                target=self._sync_loop,
+                name="eda-vnext-sync",
+                daemon=True,
+            )
+            self._sync_thread.start()
+        info = self.connection_info()
+        if write_state:
+            self._write_state(info)
+        return info
+
+    def serve_forever(self, *, write_state: bool = True) -> None:
+        info = self.start(write_state=write_state)
+        print(json.dumps(info, ensure_ascii=False), flush=True)
+        try:
+            while not self._stop_event.is_set():
+                time.sleep(0.25)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.stop()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        # Wake any waiting SSE streams cleanly.
+        self.control.events.publish("server.stopping", {"stopped_at": utc_now()})
+        with contextlib.suppress(Exception):
+            self._httpd.shutdown()
+        with contextlib.suppress(Exception):
+            self._httpd.server_close()
+        self._remove_owned_state()
+
+    def connection_info(self) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "pid": os.getpid(),
+            "host": self.host,
+            "port": self.port,
+            "token": self.token,
+            "api_url": self.base_url,
+            "mcp_url": self.mcp_url,
+            "sse_url": self.sse_url,
+            "version": __version__,
+            "started_at": self._started_at,
+        }
+
+    def _sync_loop(self) -> None:
+        while not self._stop_event.wait(self.sync_interval_seconds):
+            try:
+                self.control.sync_remote_staging()
+            except Exception:
+                continue
+
+    def _write_state(self, info: dict[str, Any]) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(self.state_path.suffix + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with contextlib.suppress(OSError):
+            tmp.chmod(0o600)
+        os.replace(tmp, self.state_path)
+
+    def _remove_owned_state(self) -> None:
+        try:
+            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if payload.get("pid") == os.getpid() and payload.get("token") == self.token:
+                self.state_path.unlink()
+        except (OSError, ValueError):
+            pass
+
+    def _make_handler(self):
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return None
+
+            def _add_cors(self) -> None:
+                origin = _allowed_origin(self.headers.get("Origin"))
+                if origin:
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Vary", "Origin")
+                    self.send_header(
+                        "Access-Control-Allow-Headers",
+                        "Authorization, Content-Type, Mcp-Session-Id, Last-Event-ID",
+                    )
+                    self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+                    self.send_header(
+                        "Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS"
+                    )
+
+            def _send_json(
+                self,
+                status: int,
+                payload: Any,
+                *,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self._add_cors()
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                for key, val in (extra_headers or {}).items():
+                    self.send_header(key, val)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_empty(
+                self, status: int, *, extra_headers: dict[str, str] | None = None
+            ) -> None:
+                self.send_response(status)
+                self._add_cors()
+                self.send_header("Content-Length", "0")
+                for key, val in (extra_headers or {}).items():
+                    self.send_header(key, val)
+                self.end_headers()
+
+            def _is_authorized(self, query: dict[str, list[str]]) -> bool:
+                auth = self.headers.get("Authorization") or ""
+                if auth.startswith("Bearer ") and secrets.compare_digest(
+                    auth[7:].strip(), outer.token
+                ):
+                    return True
+                qtoken = (query.get("token") or [""])[0]
+                return bool(qtoken and secrets.compare_digest(qtoken, outer.token))
+
+            def _read_json_body(self) -> dict[str, Any]:
+                length = int(self.headers.get("Content-Length") or "0")
+                if length > MAX_BODY_BYTES:
+                    raise ValueError("request body too large")
+                if length <= 0:
+                    return {}
+                raw = self.rfile.read(length)
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("JSON body must be an object")
+                return data
+
+            def do_OPTIONS(self) -> None:  # noqa: N802
+                self._send_empty(204)
+
+            def do_GET(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                query = urllib.parse.parse_qs(parsed.query)
+
+                if path == "/v1/health":
+                    self._send_json(200, {"ok": True, "version": __version__})
+                    return
+
+                if not self._is_authorized(query):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+
+                try:
+                    if path == "/v1/events":
+                        self._serve_sse(query)
+                        return
+                    if path == "/v1/context":
+                        eda = (query.get("eda") or [None])[0]
+                        conn = (query.get("connection") or [None])[0]
+                        self._send_json(200, outer.control.context(eda=eda, connection=conn))
+                        return
+                    if path == "/v1/staging":
+                        if (query.get("sync") or ["0"])[0] in {"1", "true", "yes"}:
+                            outer.control.sync_remote_staging()
+                        self._send_json(200, outer.control.staging.snapshot())
+                        return
+                    if path == "/v1/jobs":
+                        limit = int((query.get("limit") or ["30"])[0])
+                        self._send_json(200, {"jobs": outer.control.jobs.list_recent(limit=limit)})
+                        return
+                    if path.startswith("/v1/jobs/"):
+                        job_id = urllib.parse.unquote(path[len("/v1/jobs/") :]).strip("/")
+                        self._send_json(200, outer.control.jobs.get(job_id))
+                        return
+                    self._send_json(404, {"error": f"not found: {path}"})
+                except KeyError as exc:
+                    self._send_json(404, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+
+            def do_POST(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                query = urllib.parse.parse_qs(parsed.query)
+                if not self._is_authorized(query):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+
+                try:
+                    body = self._read_json_body()
+                    if path == "/mcp":
+                        self._handle_mcp_post(body)
+                        return
+                    if path == "/v1/staging/groups":
+                        result = outer.control.staging.upsert_group(body)
+                        self._send_json(200, result)
+                        return
+                    if path == "/v1/staging/dispatch":
+                        batch = outer.control.staging.dispatch(global_note=body.get("global_note"))
+                        self._send_json(200, {"status": "dispatched", "batch": batch})
+                        return
+                    if path.startswith("/v1/jobs/") and path.endswith("/action"):
+                        job_id = urllib.parse.unquote(
+                            path[len("/v1/jobs/") : -len("/action")]
+                        ).strip("/")
+                        action = str(body.get("action") or "")
+                        result = outer.control.job(
+                            job_id=job_id,
+                            action=action,
+                            connection=body.get("connection"),
+                            wait_seconds=body.get("wait_seconds"),
+                        )
+                        status_code = 200 if result.get("status") != "failed" else 409
+                        self._send_json(status_code, result)
+                        return
+                    self._send_json(404, {"error": f"not found: {path}"})
+                except KeyError as exc:
+                    self._send_json(404, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+
+            def do_PATCH(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                query = urllib.parse.parse_qs(parsed.query)
+                if not self._is_authorized(query):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+                try:
+                    body = self._read_json_body()
+                    if parsed.path == "/v1/staging/note":
+                        batch = outer.control.staging.set_global_note(
+                            str(body.get("global_note") or "")
+                        )
+                        self._send_json(200, batch)
+                        return
+                    self._send_json(404, {"error": f"not found: {parsed.path}"})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+
+            def do_DELETE(self) -> None:  # noqa: N802
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                query = urllib.parse.parse_qs(parsed.query)
+                if not self._is_authorized(query):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+                try:
+                    if path == "/mcp":
+                        sid = self.headers.get("Mcp-Session-Id")
+                        if sid:
+                            with outer._sessions_lock:
+                                outer._mcp_sessions.pop(sid, None)
+                        self._send_empty(204)
+                        return
+                    if path == "/v1/staging":
+                        batch = outer.control.staging.clear()
+                        self._send_json(200, {"status": "cleared", "batch": batch})
+                        return
+                    if path.startswith("/v1/staging/groups/"):
+                        group_id = urllib.parse.unquote(path[len("/v1/staging/groups/") :]).strip(
+                            "/"
+                        )
+                        removed, batch = outer.control.staging.delete_group(group_id)
+                        self._send_json(
+                            200 if removed else 404,
+                            {"removed": removed, "group_id": group_id, "batch": batch},
+                        )
+                        return
+                    self._send_json(404, {"error": f"not found: {path}"})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+
+            def _handle_mcp_post(self, message: dict[str, Any]) -> None:
+                method = message.get("method")
+                session_id = self.headers.get("Mcp-Session-Id")
+                extra_headers: dict[str, str] = {}
+                if method == "initialize":
+                    session_id = session_id or new_id("mcpsess")
+                    with outer._sessions_lock:
+                        outer._mcp_sessions[session_id] = {"created_at": utc_now()}
+                    extra_headers["Mcp-Session-Id"] = session_id
+                elif session_id:
+                    with outer._sessions_lock:
+                        if session_id not in outer._mcp_sessions:
+                            # Auto-register authorized sessions after restart for DSH reconnects.
+                            outer._mcp_sessions[session_id] = {"created_at": utc_now()}
+                    extra_headers["Mcp-Session-Id"] = session_id
+
+                reply = outer.mcp.handle(message)
+                if reply is None:
+                    self._send_empty(202, extra_headers=extra_headers)
+                    return
+                self._send_json(200, reply, extra_headers=extra_headers)
+
+            def _serve_sse(self, query: dict[str, list[str]]) -> None:
+                raw_last = (
+                    self.headers.get("Last-Event-ID") or (query.get("last_event_id") or [""])[0]
+                )
+                last_id = int(raw_last) if raw_last.isdigit() else None
+                sub = outer.control.events.subscribe(last_event_id=last_id)
+                self.send_response(200)
+                self._add_cors()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                try:
+                    # Send initial snapshot event immediately so UI hydrates on connect.
+                    init_payload = json.dumps(
+                        {
+                            "batch": outer.control.staging.snapshot(),
+                            "jobs": outer.control.jobs.list_recent(limit=15),
+                        },
+                        ensure_ascii=False,
+                    )
+                    self.wfile.write(f"event: snapshot\ndata: {init_payload}\n\n".encode())
+                    self.wfile.flush()
+                    while not outer._stop_event.is_set():
+                        try:
+                            event = sub.get(timeout=1.0)
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                            continue
+                        if event.get("event") == "server.stopping":
+                            break
+                        encoded = json.dumps(event["data"], ensure_ascii=False)
+                        frame = f"id: {event['id']}\nevent: {event['event']}\ndata: {encoded}\n\n"
+                        self.wfile.write(frame.encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    outer.control.events.unsubscribe(sub)
+
+        return Handler
+
+
+def run_vnext_server(
+    *,
+    registry: ConnectionRegistry | None = None,
+    port: int = DEFAULT_PORT,
+    token: str | None = None,
+    sync_interval_seconds: float = 1.5,
+) -> None:
+    control = VNextControlPlane(registry=registry)
+    server = VNextHTTPServer(
+        control,
+        port=port,
+        token=token,
+        sync_interval_seconds=sync_interval_seconds,
+    )
+    try:
+        server.serve_forever()
+    finally:
+        control.close()
