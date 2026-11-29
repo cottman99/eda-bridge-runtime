@@ -561,7 +561,8 @@ def connect_local_targets(
             cid = "local-ansysem" if idx == 0 else f"local-ansysem-{idx + 1}"
             env_var = _ansysem_env_var(root)
             launch_py = (
-                f"import os,runpy,sys; os.environ[{env_var!r}]={root!r}; "
+                f"import os,runpy,sys; os.environ['ANSYSEM_AGENT_ROOT']={root!r}; "
+                f"os.environ[{env_var!r}]={root!r}; "
                 "sys.argv=['ansysem_agent_bridge','runtime','serve']; "
                 "runpy.run_module('ansysem_agent_bridge', run_name='__main__')"
             )
@@ -777,6 +778,7 @@ def provision_ssh_host(
                 "/usr/bin/env",
                 "PYTHONNOUSERSITE=1",
                 f"PYTHONPATH={remote_lib}",
+                f"ANSYSEM_AGENT_ROOT={ansys_info['root']}",
                 f"{env_var}={ansys_info['root']}",
                 *display_env,
             ]
