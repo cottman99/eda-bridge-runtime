@@ -164,6 +164,13 @@ class MockRemoteAdapter(Transport):
                     }
                 },
             )
+        if op == "runtime.job_cancel":
+            return ResponseEnvelope(
+                request_id=request.request_id,
+                run_id=request.run_id,
+                status="passed",
+                result={"data": {"cancelled": True, "job_id": request.payload["job_id"]}},
+            )
         return ResponseEnvelope(
             request_id=request.request_id,
             run_id=request.run_id,
@@ -549,6 +556,21 @@ def test_phase1_remote_staging_sync_drift_and_copy_solve(tmp_path: Path) -> None
         assert done["state"] == "passed"
         assert done["metrics"]["s11_db_min"] == -21.4
         assert done["evidence_paths"] == ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"]
+
+        # Accept marks live patch accepted without implicit save
+        acc = control.job(job_id=no_rb["job_id"], action="accept")
+        assert acc["accepted"] is True
+
+        # Cancel transitions running copy_solve job to cancelled
+        solve2 = control.run(
+            eda="ansysem",
+            mode="copy_solve",
+            summary="Long EM sweep to cancel",
+            code="def run(api, context):\n    return {'sweep': 2}\n",
+        )
+        assert solve2["status"] == "running"
+        cancelled = control.job(job_id=solve2["job_id"], action="cancel")
+        assert cancelled["state"] == "cancelled"
     finally:
         control.close()
 
