@@ -16,6 +16,58 @@ from typing import Any
 
 from .connections import ConnectionRegistry, ConnectionSpec
 
+
+class ProvisionError(RuntimeError):
+    """Structured provisioning failure carrying copy-ready Agent diagnostics."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "provision_failed",
+        diagnostics: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.diagnostics = diagnostics or {}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "error": str(self),
+            "error_code": self.error_code,
+            "diagnostics": self.diagnostics,
+        }
+
+
+def _build_agent_prompt(
+    *,
+    stage: str,
+    host: str,
+    error_code: str,
+    summary: str,
+    stderr: str = "",
+    probed: dict[str, Any] | None = None,
+) -> str:
+    lines = [
+        "请帮我排查并完成 EDA Bridge 远程连接配置：",
+        f"- 目标主机: {host}",
+        f"- 失败阶段: {stage} ({error_code})",
+        f"- 摘要: {summary}",
+    ]
+    if stderr:
+        lines.append(f"- SSH/远程输出: {stderr[:500]}")
+    if probed:
+        lines.append(
+            f"- 远程探测结果: python={probed.get('python')} ({probed.get('python_version')}), "
+            f"ads={len(probed.get('ads') or [])}, ansysem={len(probed.get('ansysem') or [])}, "
+            f"displays={probed.get('displays')}"
+        )
+    lines.append(
+        "请检查免密 SSH、远程 ADS/AEDT 真实安装目录或 Python>=3.10 路径，并给出或直接执行修复命令。"
+    )
+    return "\n".join(lines)
+
+
 _REMOTE_PROBE_SH = r"""
 set -u
 HOME_DIR="${HOME:-}"
@@ -43,7 +95,7 @@ do
 done
 
 if [ -z "$PY_BIN" ]; then
-  echo '{"ok":false,"error":"No Python >= 3.10 found on remote host"}'
+  echo '{"ok":false,"error_code":"python_missing","error":"No Python >= 3.10 found on remote host"}'
   exit 0
 fi
 
@@ -110,8 +162,10 @@ def detect_ansysem():
             seen.add(real)
             m = re.search(r"/v(\d{3})(?:/|$)", real)
             env_var = f"ANSYSEM_ROOT{m.group(1)}" if m else "ANSYSEM_ROOT"
+            ver_label = f"20{m.group(1)[:2]}.{m.group(1)[2:]}" if m else p.parent.name
             found.append({
                 "root": real,
+                "name": f"AEDT {ver_label}",
                 "env_var": env_var,
                 "version_code": m.group(1) if m else "",
             })
@@ -171,6 +225,11 @@ def _safe_slug(text: str) -> str:
     return (cleaned or "remote")[:40]
 
 
+def _ansysem_env_var(root: str) -> str:
+    m = re.search(r"[/\\]v(\d{3})(?:[/\\]|$)", root)
+    return f"ANSYSEM_ROOT{m.group(1)}" if m else "ANSYSEM_ROOT"
+
+
 def _locate_package_root(
     package_name: str, extra_search_dirs: list[Path] | None = None
 ) -> Path | None:
@@ -181,9 +240,8 @@ def _locate_package_root(
         if cand.is_dir():
             return cand
 
-    # Check common sibling source-tree layouts relative to eda_bridge_runtime
     runtime_pkg = Path(__file__).resolve().parent
-    repo_root = runtime_pkg.parent.parent  # .../eda-bridge-runtime
+    repo_root = runtime_pkg.parent.parent
     search_roots = list(extra_search_dirs or [])
     search_roots.extend(
         [
@@ -229,7 +287,10 @@ def build_stdlib_bundle(
                     file_count += 1
 
     if "eda_bridge_runtime" not in included:
-        raise RuntimeError("Cannot build zero-dep bundle: eda_bridge_runtime package not found")
+        raise ProvisionError(
+            "eda_bridge_runtime package not found for bundle build",
+            error_code="bundle_missing",
+        )
 
     tar_bytes = buf.getvalue()
     return tar_bytes, {
@@ -254,7 +315,7 @@ def _run_ssh(
         "-o",
         "BatchMode=yes",
         "-o",
-        "ConnectTimeout=15",
+        "ConnectTimeout=10",
         "-o",
         "ServerAliveInterval=10",
         "-o",
@@ -265,17 +326,34 @@ def _run_ssh(
     ]
     last_proc: subprocess.CompletedProcess[bytes] | None = None
     for attempt in range(max(1, retries)):
-        proc = subprocess.run(
-            cmd,
-            input=input_bytes,
-            capture_output=True,
-            timeout=timeout_seconds,
-        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=input_bytes,
+                capture_output=True,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ProvisionError(
+                f"SSH timed out: {host}",
+                error_code="ssh_timeout",
+                diagnostics={
+                    "host": host,
+                    "stage": "ssh",
+                    "stderr": "Connection timed out",
+                    "agent_prompt": _build_agent_prompt(
+                        stage="ssh",
+                        host=host,
+                        error_code="ssh_timeout",
+                        summary=f"连接 {host} 超时（>{timeout_seconds}s）",
+                    ),
+                },
+            ) from exc
         last_proc = proc
         if proc.returncode != 255:
             return proc
         if attempt + 1 < retries:
-            time.sleep(1.2)
+            time.sleep(0.8)
     assert last_proc is not None
     return last_proc
 
@@ -296,37 +374,91 @@ def probe_ssh_host(
     )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
-        hint = (
-            f"SSH 连接 {host} 失败。请确认主机可达并已配置免密登录 (ssh-copy-id {host})。"
-            if proc.returncode == 255
-            else f"远程探测失败 (exit {proc.returncode})"
+        lowered = err.lower()
+        if "permission denied" in lowered or "publickey" in lowered:
+            code = "ssh_auth_failed"
+            title = f"SSH auth failed: {host}"
+        elif "could not resolve" in lowered or "no such host" in lowered:
+            code = "ssh_dns_failed"
+            title = f"Host not found: {host}"
+        else:
+            code = "ssh_unreachable"
+            title = f"SSH unreachable: {host}"
+        raise ProvisionError(
+            title,
+            error_code=code,
+            diagnostics={
+                "host": host,
+                "stage": "probe",
+                "exit_code": proc.returncode,
+                "stderr": err,
+                "agent_prompt": _build_agent_prompt(
+                    stage="probe",
+                    host=host,
+                    error_code=code,
+                    summary=title,
+                    stderr=err,
+                ),
+            },
         )
-        raise RuntimeError(f"{hint} 详情: {err or 'no stderr'}")
     out = proc.stdout.decode("utf-8", errors="replace").strip()
     lines = [line for line in out.splitlines() if line.strip().startswith("{")]
     if not lines:
-        raise RuntimeError(f"远程探测未返回有效 JSON: {out[:200]}")
+        raise ProvisionError(
+            f"Remote probe returned invalid output: {host}",
+            error_code="probe_invalid",
+            diagnostics={
+                "host": host,
+                "stage": "probe",
+                "stderr": out[:400],
+                "agent_prompt": _build_agent_prompt(
+                    stage="probe",
+                    host=host,
+                    error_code="probe_invalid",
+                    summary="远程探测未返回 JSON",
+                    stderr=out[:400],
+                ),
+            },
+        )
     data = json.loads(lines[-1])
     if not data.get("ok"):
-        raise RuntimeError(str(data.get("error") or "Remote host probe failed"))
+        code = str(data.get("error_code") or "probe_failed")
+        msg = str(data.get("error") or "Remote host probe failed")
+        raise ProvisionError(
+            msg,
+            error_code=code,
+            diagnostics={
+                "host": host,
+                "stage": "probe",
+                "stderr": msg,
+                "agent_prompt": _build_agent_prompt(
+                    stage="probe",
+                    host=host,
+                    error_code=code,
+                    summary=msg,
+                ),
+            },
+        )
     return data
 
 
 def discover_local_targets() -> dict[str, Any]:
     """Read-only discovery of local ADS/AEDT installations (never launches any EDA process)."""
-    ads_roots: list[str] = []
+    ads_roots: list[dict[str, str]] = []
     if os.environ.get("HPEESOF_DIR"):
         p = Path(os.environ["HPEESOF_DIR"])
         if p.is_dir():
-            ads_roots.append(str(p.resolve()))
+            ads_roots.append({"root": str(p.resolve()), "name": p.name})
     ansys_roots: list[dict[str, str]] = []
     for k, v in sorted(os.environ.items(), reverse=True):
         if k.startswith("ANSYSEM_ROOT") and v and Path(v).is_dir():
-            ansys_roots.append({"env_var": k, "root": str(Path(v).resolve())})
+            ansys_roots.append({"env_var": k, "root": str(Path(v).resolve()), "name": k})
 
     return {
         "python": sys.executable,
-        "ads_installed": ads_roots,
+        "ads": ads_roots,
+        "ansysem": ansys_roots,
+        "ads_installed": [x["root"] for x in ads_roots],
         "ansysem_installed": ansys_roots,
         "ads_bridge_available": _locate_package_root("ads_agent_bridge") is not None,
         "ansysem_bridge_available": _locate_package_root("ansysem_agent_bridge") is not None,
@@ -337,33 +469,59 @@ def connect_local_targets(
     registry: ConnectionRegistry,
     *,
     python_executable: str | None = None,
+    ads_roots: list[str] | None = None,
+    ansysem_roots: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Register detected local ADS/AnsysEM adapters without launching any EDA GUI."""
+    """Register detected or manually specified local ADS/AnsysEM adapters without launching GUI."""
     info = discover_local_targets()
     py = python_executable or sys.executable
     registered: list[dict[str, Any]] = []
-    if info["ads_bridge_available"] and info["ads_installed"]:
-        spec = ConnectionSpec(
-            connection_id="local-ads",
-            eda="keysight-ads",
-            kind="local",
-            command=(py, "-m", "ads_agent_bridge", "runtime", "serve"),
-            timeout_seconds=120.0,
+    sel_ads = [r.strip() for r in (ads_roots or []) if r.strip()] or info["ads_installed"]
+    sel_ansys = [r.strip() for r in (ansysem_roots or []) if r.strip()] or [
+        x["root"] for x in info["ansysem_installed"]
+    ]
+    if info["ads_bridge_available"] and sel_ads:
+        for idx, _root in enumerate(sel_ads):
+            cid = "local-ads" if idx == 0 else f"local-ads-{idx + 1}"
+            spec = ConnectionSpec(
+                connection_id=cid,
+                eda="keysight-ads",
+                kind="local",
+                command=(py, "-m", "ads_agent_bridge", "runtime", "serve"),
+                timeout_seconds=120.0,
+            )
+            registry.upsert(spec)
+            registered.append(spec.to_dict())
+    if info["ansysem_bridge_available"] and sel_ansys:
+        for idx, _root in enumerate(sel_ansys):
+            cid = "local-ansysem" if idx == 0 else f"local-ansysem-{idx + 1}"
+            spec = ConnectionSpec(
+                connection_id=cid,
+                eda="ansys-electronics-desktop",
+                kind="local",
+                command=(py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
+                timeout_seconds=120.0,
+            )
+            registry.upsert(spec)
+            registered.append(spec.to_dict())
+    if not registered:
+        raise ProvisionError(
+            "No local ADS/AEDT installation detected",
+            error_code="no_local_eda",
+            diagnostics={
+                "host": "localhost",
+                "stage": "local_discover",
+                "probed": info,
+                "agent_prompt": _build_agent_prompt(
+                    stage="local_discover",
+                    host="localhost",
+                    error_code="no_local_eda",
+                    summary="本机未检测到 HPEESOF_DIR 或 ANSYSEM_ROOT*",
+                ),
+            },
         )
-        registry.upsert(spec)
-        registered.append(spec.to_dict())
-    if info["ansysem_bridge_available"] and info["ansysem_installed"]:
-        spec = ConnectionSpec(
-            connection_id="local-ansysem",
-            eda="ansys-electronics-desktop",
-            kind="local",
-            command=(py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
-            timeout_seconds=120.0,
-        )
-        registry.upsert(spec)
-        registered.append(spec.to_dict())
     return {
-        "status": "connected" if registered else "no_local_eda_found",
+        "status": "connected",
         "discovered": info,
         "registered": registered,
     }
@@ -378,14 +536,74 @@ def provision_ssh_host(
     verify: bool = True,
     connection_prefix: str | None = None,
     extra_search_dirs: list[Path] | None = None,
+    ads_roots: list[str] | None = None,
+    ansysem_roots: list[str] | None = None,
+    remote_python: str | None = None,
+    display: str | None = None,
 ) -> dict[str, Any]:
-    """One-click zero-dep SSH provisioning: probe -> stream stdlib bundle -> register -> verify."""
+    """One-click zero-dep SSH provisioning with multi-version and manual path override support."""
     probe = probe_ssh_host(host, ssh_options=ssh_options)
     remote_home = str(probe["home"]).rstrip("/")
     resolved_remote_dir = (
         remote_dir.replace("~", remote_home, 1) if remote_dir.startswith("~") else remote_dir
     ).rstrip("/")
     remote_lib = f"{resolved_remote_dir}/lib"
+
+    explicit_ads = [r.strip() for r in (ads_roots or []) if r and r.strip()]
+    explicit_ansys = [r.strip() for r in (ansysem_roots or []) if r and r.strip()]
+
+    # Build final ADS list: explicit user choices override auto-detected default [0]
+    ads_by_root = {item["root"]: item for item in (probe.get("ads") or [])}
+    chosen_ads: list[dict[str, Any]] = []
+    if explicit_ads:
+        for root in explicit_ads:
+            chosen_ads.append(
+                ads_by_root.get(
+                    root,
+                    {
+                        "root": root,
+                        "name": Path(root).name,
+                        "bundled_python": None,
+                    },
+                )
+            )
+    elif probe.get("ads"):
+        chosen_ads = [probe["ads"][0]]
+
+    ansys_by_root = {item["root"]: item for item in (probe.get("ansysem") or [])}
+    chosen_ansys: list[dict[str, Any]] = []
+    if explicit_ansys:
+        for root in explicit_ansys:
+            chosen_ansys.append(
+                ansys_by_root.get(
+                    root,
+                    {
+                        "root": root,
+                        "name": Path(root).parent.name,
+                        "env_var": _ansysem_env_var(root),
+                    },
+                )
+            )
+    elif probe.get("ansysem"):
+        chosen_ansys = [probe["ansysem"][0]]
+
+    if not chosen_ads and not chosen_ansys:
+        raise ProvisionError(
+            f"No ADS/AEDT found on {host}",
+            error_code="no_eda_found",
+            diagnostics={
+                "host": host,
+                "stage": "discover",
+                "probed": probe,
+                "agent_prompt": _build_agent_prompt(
+                    stage="discover",
+                    host=host,
+                    error_code="no_eda_found",
+                    summary=f"已登录 {host}，但在默认路径未发现 ADS 或 AnsysEM 安装目录",
+                    probed=probe,
+                ),
+            },
+        )
 
     tar_bytes, bundle_meta = build_stdlib_bundle(extra_search_dirs=extra_search_dirs)
     deploy_cmd = (
@@ -400,53 +618,85 @@ def provision_ssh_host(
     )
     if deploy_proc.returncode != 0:
         err = deploy_proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"远程部署零依赖包失败 (exit {deploy_proc.returncode}): {err}")
+        raise ProvisionError(
+            f"Remote deploy failed on {host}",
+            error_code="deploy_failed",
+            diagnostics={
+                "host": host,
+                "stage": "deploy",
+                "exit_code": deploy_proc.returncode,
+                "stderr": err,
+                "agent_prompt": _build_agent_prompt(
+                    stage="deploy",
+                    host=host,
+                    error_code="deploy_failed",
+                    summary=f"向 {remote_lib} 部署纯标准库包失败",
+                    stderr=err,
+                ),
+            },
+        )
 
     prefix = _safe_slug(connection_prefix or host.split("@")[-1])
-    remote_py = str(probe["python"])
+    remote_py = (remote_python or "").strip() or str(probe["python"])
+    display_env = [f"DISPLAY={display.strip()}"] if display and display.strip() else []
     registered_specs: list[ConnectionSpec] = []
 
-    if probe.get("ads") and "ads_agent_bridge" in bundle_meta["packages"]:
-        ads_info = probe["ads"][0]
-        ads_py = str(ads_info.get("bundled_python") or remote_py)
-        env_args = [
-            "/usr/bin/env",
-            "PYTHONNOUSERSITE=1",
-            f"PYTHONPATH={remote_lib}",
-            f"HPEESOF_DIR={ads_info['root']}",
-        ]
-        spec = ConnectionSpec(
-            connection_id=f"{prefix}-ads",
-            eda="keysight-ads",
-            kind="ssh",
-            host=host,
-            ssh_options=tuple(ssh_options),
-            timeout_seconds=180.0,
-            command=(*env_args, ads_py, "-m", "ads_agent_bridge", "runtime", "serve"),
-        )
-        registry.upsert(spec)
-        registered_specs.append(spec)
+    if "ads_agent_bridge" in bundle_meta["packages"]:
+        for idx, ads_info in enumerate(chosen_ads):
+            ads_py = (
+                (remote_python or "").strip()
+                or str(ads_info.get("bundled_python") or remote_py)
+            )
+            suffix = (
+                "ads"
+                if len(chosen_ads) == 1
+                else _safe_slug(ads_info.get("name") or f"ads-{idx + 1}")
+            )
+            env_args = [
+                "/usr/bin/env",
+                "PYTHONNOUSERSITE=1",
+                f"PYTHONPATH={remote_lib}",
+                f"HPEESOF_DIR={ads_info['root']}",
+                *display_env,
+            ]
+            spec = ConnectionSpec(
+                connection_id=f"{prefix}-{suffix}"[:64],
+                eda="keysight-ads",
+                kind="ssh",
+                host=host,
+                ssh_options=tuple(ssh_options),
+                timeout_seconds=180.0,
+                command=(*env_args, ads_py, "-m", "ads_agent_bridge", "runtime", "serve"),
+            )
+            registry.upsert(spec)
+            registered_specs.append(spec)
 
-    if probe.get("ansysem") and "ansysem_agent_bridge" in bundle_meta["packages"]:
-        ansys_info = probe["ansysem"][0]
-        env_var = str(ansys_info.get("env_var") or "ANSYSEM_ROOT")
-        env_args = [
-            "/usr/bin/env",
-            "PYTHONNOUSERSITE=1",
-            f"PYTHONPATH={remote_lib}",
-            f"{env_var}={ansys_info['root']}",
-        ]
-        spec = ConnectionSpec(
-            connection_id=f"{prefix}-ansysem",
-            eda="ansys-electronics-desktop",
-            kind="ssh",
-            host=host,
-            ssh_options=tuple(ssh_options),
-            timeout_seconds=180.0,
-            command=(*env_args, remote_py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
-        )
-        registry.upsert(spec)
-        registered_specs.append(spec)
+    if "ansysem_agent_bridge" in bundle_meta["packages"]:
+        for idx, ansys_info in enumerate(chosen_ansys):
+            env_var = str(ansys_info.get("env_var") or _ansysem_env_var(ansys_info["root"]))
+            suffix = (
+                "ansysem"
+                if len(chosen_ansys) == 1
+                else _safe_slug(f"ansysem-{ansys_info.get('version_code') or idx + 1}")
+            )
+            env_args = [
+                "/usr/bin/env",
+                "PYTHONNOUSERSITE=1",
+                f"PYTHONPATH={remote_lib}",
+                f"{env_var}={ansys_info['root']}",
+                *display_env,
+            ]
+            spec = ConnectionSpec(
+                connection_id=f"{prefix}-{suffix}"[:64],
+                eda="ansys-electronics-desktop",
+                kind="ssh",
+                host=host,
+                ssh_options=tuple(ssh_options),
+                timeout_seconds=180.0,
+                command=(*env_args, remote_py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
+            )
+            registry.upsert(spec)
+            registered_specs.append(spec)
 
     verification: list[dict[str, Any]] = []
     if verify and registered_specs:

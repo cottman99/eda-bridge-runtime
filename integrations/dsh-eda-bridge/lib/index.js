@@ -43,9 +43,9 @@ function resolveDefaultPythonPath(config) {
   return process.env.PYTHONPATH ? `${extra.join(path.delimiter)}${path.delimiter}${process.env.PYTHONPATH}` : extra.join(path.delimiter);
 }
 
-async function discoverLocalServer(statePath) {
+async function discoverLocalServer(statePath, runtimeHome) {
   try {
-    const home = process.env.EDA_RUNTIME_HOME || path.join(os.homedir(), ".eda-bridge-runtime");
+    const home = runtimeHome || process.env.EDA_RUNTIME_HOME || path.join(os.homedir(), ".eda-bridge-runtime");
     const info = JSON.parse(await fsp.readFile(statePath || path.join(home, "vnext-server.json"), "utf8"));
     if (!info?.api_url || !info?.token) return null;
     const probe = await fetch(`${info.api_url.replace(/\/+$/, "")}/v1/health`).catch(() => null);
@@ -172,7 +172,7 @@ export async function apply(ctx, config = {}) {
   let serverInfo =
     config.apiUrl && config.token
       ? { host: "127.0.0.1", port: Number(new URL(config.apiUrl).port || 80), api_url: config.apiUrl, mcp_url: `${config.apiUrl.replace(/\/+$/, "")}/mcp`, sse_url: `${config.apiUrl.replace(/\/+$/, "")}/v1/events`, token: config.token }
-      : await discoverLocalServer(config.serverStatePath);
+      : await discoverLocalServer(config.serverStatePath, config.runtimeHome);
 
   if (!serverInfo && config.autoStartRuntime !== false) {
     managed = await startManagedRuntime(config);

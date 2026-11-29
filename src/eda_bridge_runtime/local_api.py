@@ -17,7 +17,13 @@ from typing import Any
 from ._version import __version__
 from .connections import ConnectionRegistry, runtime_home
 from .protocol import new_id, utc_now
-from .provisioner import connect_local_targets, discover_local_targets, provision_ssh_host
+from .provisioner import (
+    ProvisionError,
+    connect_local_targets,
+    discover_local_targets,
+    probe_ssh_host,
+    provision_ssh_host,
+)
 from .vnext_core import VNextControlPlane, VNextMCPHandler
 
 DEFAULT_HOST = "127.0.0.1"
@@ -35,6 +41,8 @@ def _allowed_origin(origin: str | None) -> str | None:
     if origin == "null":
         return "null"
     parsed = urllib.parse.urlparse(origin)
+    if parsed.scheme in {"dsh-app", "app"}:
+        return origin
     if parsed.scheme in {"http", "https"} and parsed.hostname in {"127.0.0.1", "localhost"}:
         return origin
     return None
@@ -286,6 +294,8 @@ class VNextHTTPServer:
                         self._send_json(200, outer.control.jobs.get(job_id))
                         return
                     self._send_json(404, {"error": f"not found: {path}"})
+                except ProvisionError as exc:
+                    self._send_json(422, exc.to_dict())
                 except KeyError as exc:
                     self._send_json(404, {"error": str(exc)})
                 except Exception as exc:
@@ -304,10 +314,32 @@ class VNextHTTPServer:
                     if path == "/mcp":
                         self._handle_mcp_post(body)
                         return
+                    if path == "/v1/targets/probe":
+                        kind = str(body.get("kind") or ("ssh" if body.get("host") else "local"))
+                        if kind == "local":
+                            self._send_json(
+                                200, {"kind": "local", "probe": discover_local_targets()}
+                            )
+                            return
+                        if kind == "ssh":
+                            host = str(body.get("host") or "").strip()
+                            if not host:
+                                raise ValueError("host is required for kind='ssh'")
+                            probe = probe_ssh_host(
+                                host,
+                                ssh_options=tuple(body.get("ssh_options") or ()),
+                            )
+                            self._send_json(200, {"kind": "ssh", "host": host, "probe": probe})
+                            return
+                        raise ValueError(f"Unsupported target kind: {kind!r}")
                     if path == "/v1/targets/connect":
                         kind = str(body.get("kind") or ("ssh" if body.get("host") else "local"))
                         if kind == "local":
-                            result = connect_local_targets(outer.control.registry)
+                            result = connect_local_targets(
+                                outer.control.registry,
+                                ads_roots=list(body.get("ads_roots") or ()),
+                                ansysem_roots=list(body.get("ansysem_roots") or ()),
+                            )
                         elif kind == "ssh":
                             host = str(body.get("host") or "").strip()
                             if not host:
@@ -319,6 +351,10 @@ class VNextHTTPServer:
                                 ssh_options=tuple(body.get("ssh_options") or ()),
                                 verify=bool(body.get("verify", True)),
                                 connection_prefix=body.get("connection_prefix"),
+                                ads_roots=list(body.get("ads_roots") or ()),
+                                ansysem_roots=list(body.get("ansysem_roots") or ()),
+                                remote_python=body.get("remote_python"),
+                                display=body.get("display"),
                             )
                         else:
                             raise ValueError(f"Unsupported target kind: {kind!r}")
@@ -355,6 +391,8 @@ class VNextHTTPServer:
                         self._send_json(status_code, result)
                         return
                     self._send_json(404, {"error": f"not found: {path}"})
+                except ProvisionError as exc:
+                    self._send_json(422, exc.to_dict())
                 except KeyError as exc:
                     self._send_json(404, {"error": str(exc)})
                 except Exception as exc:
