@@ -339,6 +339,7 @@ class VNextHTTPServer:
                                 outer.control.registry,
                                 ads_roots=list(body.get("ads_roots") or ()),
                                 ansysem_roots=list(body.get("ansysem_roots") or ()),
+                                verify=bool(body.get("verify", True)),
                             )
                         elif kind == "ssh":
                             host = str(body.get("host") or "").strip()

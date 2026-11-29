@@ -379,6 +379,7 @@ window.__ModuleLoader__.load({
       const [showConnect, setShowConnect] = useState(false);
       const [showAdv, setShowAdv] = useState(false);
       const [probeData, setProbeData] = useState(null);
+      const [probeKind, setProbeKind] = useState("ssh");
       const [selAds, setSelAds] = useState([]);
       const [selAnsys, setSelAnsys] = useState([]);
       const [advAds, setAdvAds] = useState("");
@@ -510,6 +511,7 @@ window.__ModuleLoader__.load({
           }
           // Multi-version picker when >1 ADS or >1 AEDT exists so user chooses explicitly!
           if (ads.length > 1 || ansys.length > 1) {
+            setProbeKind("ssh");
             setProbeData(p);
             setSelAds(ads.length ? [ads[0].root] : []);
             setSelAnsys(ansys.length ? [ansys[0].root] : []);
@@ -522,6 +524,41 @@ window.__ModuleLoader__.load({
           });
         } catch (err) {
           handleError(err, targetHost);
+        } finally {
+          setBusyPhase(null);
+        }
+      };
+
+      const handleLocalSubmit = async () => {
+        if (busyPhase) return;
+        if (advAds.trim() || advAnsys.trim()) {
+          await executeConnect("local");
+          return;
+        }
+        setBusyPhase("probe");
+        setErrState(null);
+        try {
+          const res = await client.probeTarget({ kind: "local" });
+          const p = res.probe || {};
+          const ads = p.ads || [];
+          const ansys = p.ansysem || [];
+          if (ads.length + ansys.length === 0) {
+            await executeConnect("local");
+            return;
+          }
+          if (ads.length > 1 || ansys.length > 1) {
+            setProbeKind("local");
+            setProbeData({ ...p, hostname: "localhost" });
+            setSelAds(ads.length ? [ads[0].root] : []);
+            setSelAnsys(ansys.length ? [ansys[0].root] : []);
+            return;
+          }
+          await executeConnect("local", {
+            ads_roots: ads.map((a) => a.root),
+            ansysem_roots: ansys.map((a) => a.root),
+          });
+        } catch (err) {
+          handleError(err, "localhost");
         } finally {
           setBusyPhase(null);
         }
@@ -605,7 +642,7 @@ window.__ModuleLoader__.load({
               className: "eda-btn",
               disabled: Boolean(busyPhase),
               title: "Connect local ADS / AEDT",
-              onClick: () => void executeConnect("local"),
+              onClick: () => void handleLocalSubmit(),
             },
             React.createElement(Svg, { d: ICONS.laptop }),
             React.createElement("span", { className: "eda-hide-sm" }, "Local"),
@@ -683,7 +720,7 @@ window.__ModuleLoader__.load({
                   type: "button",
                   className: "eda-btn eda-btn-primary",
                   disabled: Boolean(busyPhase) || (selAds.length === 0 && selAnsys.length === 0 && !advAds.trim() && !advAnsys.trim()),
-                  onClick: () => void executeConnect("ssh"),
+                  onClick: () => void executeConnect(probeKind),
                 },
                 React.createElement(Svg, { d: ICONS.check, size: 13 }),
                 React.createElement("span", null, busyPhase === "deploy" ? "…" : `${selAds.length + selAnsys.length}`),

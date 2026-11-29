@@ -445,14 +445,69 @@ def probe_ssh_host(
 def discover_local_targets() -> dict[str, Any]:
     """Read-only discovery of local ADS/AEDT installations (never launches any EDA process)."""
     ads_roots: list[dict[str, str]] = []
+    seen_ads: set[str] = set()
+
+    def _add_ads(root_path: Path, name: str) -> None:
+        try:
+            resolved = root_path.resolve()
+        except OSError:
+            return
+        key = os.path.normcase(str(resolved))
+        if resolved.is_dir() and key not in seen_ads:
+            seen_ads.add(key)
+            ads_roots.append({"root": str(resolved), "name": name})
+
     if os.environ.get("HPEESOF_DIR"):
         p = Path(os.environ["HPEESOF_DIR"])
-        if p.is_dir():
-            ads_roots.append({"root": str(p.resolve()), "name": p.name})
+        _add_ads(p, p.name)
+
+    ads_bridge_ok = _locate_package_root("ads_agent_bridge") is not None
+    if ads_bridge_ok:
+        try:
+            from ads_agent_bridge.discovery import discover as discover_ads
+
+            for inst in discover_ads():
+                _add_ads(
+                    Path(inst.install_root),
+                    inst.product_version or Path(inst.install_root).name,
+                )
+        except Exception:
+            pass
+
     ansys_roots: list[dict[str, str]] = []
+    seen_ansys: set[str] = set()
+
+    def _add_ansys(root_path: Path, env_var: str, name: str) -> None:
+        try:
+            resolved = root_path.resolve()
+        except OSError:
+            return
+        key = os.path.normcase(str(resolved))
+        if resolved.is_dir() and key not in seen_ansys:
+            seen_ansys.add(key)
+            ansys_roots.append({"env_var": env_var, "root": str(resolved), "name": name})
+
     for k, v in sorted(os.environ.items(), reverse=True):
-        if k.startswith("ANSYSEM_ROOT") and v and Path(v).is_dir():
-            ansys_roots.append({"env_var": k, "root": str(Path(v).resolve()), "name": k})
+        if k.startswith("ANSYSEM_ROOT") and v:
+            p = Path(v)
+            if p.is_dir():
+                m = re.search(r"[/\\]v(\d{3})(?:[/\\]|$)", str(p))
+                label = f"AEDT 20{m.group(1)[:2]}.{m.group(1)[2:]}" if m else k
+                _add_ansys(p, _ansysem_env_var(str(p)), label)
+
+    ansys_bridge_ok = _locate_package_root("ansysem_agent_bridge") is not None
+    if ansys_bridge_ok:
+        try:
+            from ansysem_agent_bridge.discovery import discover_installations as discover_ansys
+
+            for inst in discover_ansys():
+                if not getattr(inst, "executable", None):
+                    continue
+                p = Path(inst.root)
+                label = f"AEDT {inst.version}" if getattr(inst, "version", None) else p.name
+                _add_ansys(p, _ansysem_env_var(str(p)), label)
+        except Exception:
+            pass
 
     return {
         "python": sys.executable,
@@ -460,8 +515,8 @@ def discover_local_targets() -> dict[str, Any]:
         "ansysem": ansys_roots,
         "ads_installed": [x["root"] for x in ads_roots],
         "ansysem_installed": ansys_roots,
-        "ads_bridge_available": _locate_package_root("ads_agent_bridge") is not None,
-        "ansysem_bridge_available": _locate_package_root("ansysem_agent_bridge") is not None,
+        "ads_bridge_available": ads_bridge_ok,
+        "ansysem_bridge_available": ansys_bridge_ok,
     }
 
 
@@ -471,40 +526,55 @@ def connect_local_targets(
     python_executable: str | None = None,
     ads_roots: list[str] | None = None,
     ansysem_roots: list[str] | None = None,
+    verify: bool = True,
 ) -> dict[str, Any]:
     """Register detected or manually specified local ADS/AnsysEM adapters without launching GUI."""
     info = discover_local_targets()
     py = python_executable or sys.executable
-    registered: list[dict[str, Any]] = []
-    sel_ads = [r.strip() for r in (ads_roots or []) if r.strip()] or info["ads_installed"]
-    sel_ansys = [r.strip() for r in (ansysem_roots or []) if r.strip()] or [
-        x["root"] for x in info["ansysem_installed"]
-    ]
+    utf8_flag = ("-X", "utf8") if sys.platform == "win32" else ()
+    registered_specs: list[ConnectionSpec] = []
+    sel_ads = [r.strip() for r in (ads_roots or []) if r.strip()] or (
+        [info["ads_installed"][0]] if info["ads_installed"] else []
+    )
+    sel_ansys = [r.strip() for r in (ansysem_roots or []) if r.strip()] or (
+        [info["ansysem_installed"][0]["root"]] if info["ansysem_installed"] else []
+    )
     if info["ads_bridge_available"] and sel_ads:
-        for idx, _root in enumerate(sel_ads):
-            cid = "local-ads" if idx == 0 else f"local-ads-{idx + 1}"
+        for root in sel_ads:
+            cid = "local-ads" if len(sel_ads) == 1 else f"local-{_safe_slug(Path(root).name)}"[:64]
+            launch_py = (
+                f"import os,runpy,sys; os.environ['HPEESOF_DIR']={root!r}; "
+                "sys.argv=['ads_agent_bridge','runtime','serve']; "
+                "runpy.run_module('ads_agent_bridge', run_name='__main__')"
+            )
             spec = ConnectionSpec(
                 connection_id=cid,
                 eda="keysight-ads",
                 kind="local",
-                command=(py, "-m", "ads_agent_bridge", "runtime", "serve"),
+                command=(py, *utf8_flag, "-c", launch_py),
                 timeout_seconds=120.0,
             )
             registry.upsert(spec)
-            registered.append(spec.to_dict())
+            registered_specs.append(spec)
     if info["ansysem_bridge_available"] and sel_ansys:
-        for idx, _root in enumerate(sel_ansys):
+        for idx, root in enumerate(sel_ansys):
             cid = "local-ansysem" if idx == 0 else f"local-ansysem-{idx + 1}"
+            env_var = _ansysem_env_var(root)
+            launch_py = (
+                f"import os,runpy,sys; os.environ[{env_var!r}]={root!r}; "
+                "sys.argv=['ansysem_agent_bridge','runtime','serve']; "
+                "runpy.run_module('ansysem_agent_bridge', run_name='__main__')"
+            )
             spec = ConnectionSpec(
                 connection_id=cid,
                 eda="ansys-electronics-desktop",
                 kind="local",
-                command=(py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
+                command=(py, *utf8_flag, "-c", launch_py),
                 timeout_seconds=120.0,
             )
             registry.upsert(spec)
-            registered.append(spec.to_dict())
-    if not registered:
+            registered_specs.append(spec)
+    if not registered_specs:
         raise ProvisionError(
             "No local ADS/AEDT installation detected",
             error_code="no_local_eda",
@@ -516,14 +586,38 @@ def connect_local_targets(
                     stage="local_discover",
                     host="localhost",
                     error_code="no_local_eda",
-                    summary="本机未检测到 HPEESOF_DIR 或 ANSYSEM_ROOT*",
+                    summary="本机未检测到 ADS 或 AnsysEM 安装目录",
                 ),
             },
         )
+
+    verification: list[dict[str, Any]] = []
+    if verify:
+        from .vnext_core import VNextControlPlane
+
+        control = VNextControlPlane(registry=registry)
+        try:
+            for spec in registered_specs:
+                ctx_result = control.context(connection=spec.connection_id)
+                conn_summary = (ctx_result.get("connections") or [{}])[0]
+                verification.append(
+                    {
+                        "connection_id": spec.connection_id,
+                        "eda": spec.eda,
+                        "reachable": bool(conn_summary.get("reachable")),
+                        "version": conn_summary.get("version"),
+                        "live_sessions": conn_summary.get("live_sessions"),
+                        "error": conn_summary.get("error"),
+                    }
+                )
+        finally:
+            control.close()
+
     return {
         "status": "connected",
         "discovered": info,
-        "registered": registered,
+        "registered": [spec.to_dict() for spec in registered_specs],
+        "verification": verification,
     }
 
 
