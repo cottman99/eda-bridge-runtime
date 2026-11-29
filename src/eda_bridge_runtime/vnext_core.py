@@ -15,7 +15,7 @@ from typing import Any, TextIO
 
 from ._version import __version__
 from .connections import ConnectionRegistry, ConnectionSpec, runtime_home
-from .protocol import RequestEnvelope, ResponseEnvelope, project_run
+from .protocol import RequestEnvelope, ResponseEnvelope, project_run, utc_now
 from .staging import EventBus, StagingStore, eda_vendor_name, normalize_eda_short
 from .transport import Transport
 from .vnext_jobs import VALID_ROLLBACK_MODES, VNextJobStore
@@ -38,8 +38,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "name": "eda.context",
         "title": "Inspect Active EDA Context & Staged Annotations",
         "description": (
-            "Discover active local/SSH EDA sessions, pull the current multi-group Staged Batch "
-            "(Group A/B/C selections and notes), and check for cellview fingerprint drift."
+            "Discover all configured nodes, installed EDA versions, active local/SSH sessions, "
+            "current soft/locked focus, multi-group Staged Batch, and cellview fingerprint drift."
         ),
         "inputSchema": _obj_schema(
             {
@@ -48,9 +48,13 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "enum": ["ads", "ansysem"],
                     "description": "Optional EDA filter.",
                 },
+                "node": {
+                    "type": "string",
+                    "description": "Optional machine/node_id filter (e.g. local, eda-server).",
+                },
                 "connection": {
                     "type": "string",
-                    "description": "Optional registered connection_id (e.g. ads-display4).",
+                    "description": "Optional registered connection_id (e.g. eda-server-ads).",
                 },
             }
         ),
@@ -73,6 +77,10 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "description": "Search docs, static SDK symbols, or both (default: all).",
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "node": {
+                    "type": "string",
+                    "description": "Optional machine/node_id (e.g. local, eda-server).",
+                },
                 "connection": {
                     "type": "string",
                     "description": "Optional registered connection_id.",
@@ -88,8 +96,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Execute official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining run(api, context)). Runtime automatically handles idempotency, "
-            "fingerprint drift checks, and job receipts. Use mode='live_patch' for "
-            "supervised GUI edits and mode='copy_solve' for protected copies/solves."
+            "fingerprint drift checks, focus/lock safety, and job receipts. Use mode='live_patch' "
+            "for supervised GUI edits and mode='copy_solve' for protected copies/solves."
         ),
         "inputSchema": _obj_schema(
             {
@@ -110,10 +118,14 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional Python defining def validate(api, context) -> dict.",
                 },
+                "node": {
+                    "type": "string",
+                    "description": "Optional target node_id for explicit cross-node routing.",
+                },
                 "connection": {
                     "type": "string",
                     "description": (
-                        "Optional connection_id; inferred from Staged Batch when present."
+                        "Optional connection_id; inferred from Staged Batch, workspace, or focus."
                     ),
                 },
                 "workspace": {
@@ -202,8 +214,139 @@ def _extract_data(response: Mapping[str, Any]) -> dict[str, Any]:
     return unwrapped
 
 
+class TargetResolutionError(ValueError):
+    """Structured routing failure (ambiguous multi-target or locked focus guard)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "ambiguous_target",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = dict(details or {})
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": "failed",
+            "error": {
+                "code": self.code,
+                "message": str(self),
+                **self.details,
+            },
+        }
+
+
+class FocusStore:
+    """Persistent soft/locked default focus target for zero-ambiguity daily workflows."""
+
+    def __init__(self, path: str | Path, *, event_bus: EventBus | None = None) -> None:
+        self.path = Path(path)
+        self.events = event_bus
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def default_state() -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "mode": "auto",
+            "locked": False,
+            "connection_id": None,
+            "node_id": None,
+            "eda": None,
+            "workspace": None,
+            "label": None,
+            "updated_at": None,
+        }
+
+    def get(self) -> dict[str, Any]:
+        with self._lock:
+            if not self.path.is_file():
+                return self.default_state()
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                if not isinstance(raw, Mapping):
+                    return self.default_state()
+                merged = self.default_state()
+                merged.update({k: raw.get(k) for k in merged if k in raw})
+                if merged.get("mode") not in {"auto", "focus"}:
+                    merged["mode"] = "auto"
+                merged["locked"] = bool(merged.get("locked")) and merged["mode"] == "focus"
+                return merged
+            except (OSError, ValueError):
+                return self.default_state()
+
+    def set(
+        self,
+        *,
+        mode: str = "focus",
+        connection_id: str | None = None,
+        node_id: str | None = None,
+        eda: str | None = None,
+        workspace: str | None = None,
+        label: str | None = None,
+        locked: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if mode == "auto" or not connection_id:
+                state = self.default_state()
+                state["updated_at"] = utc_now()
+            else:
+                state = {
+                    "schema_version": 1,
+                    "mode": "focus",
+                    "locked": bool(locked),
+                    "connection_id": str(connection_id),
+                    "node_id": str(node_id) if node_id else None,
+                    "eda": normalize_eda_short(eda) if eda else None,
+                    "workspace": str(workspace).strip() or None if workspace else None,
+                    "label": str(label).strip() or None if label else None,
+                    "updated_at": utc_now(),
+                }
+            self._write(state)
+            if self.events is not None:
+                self.events.publish("focus.updated", {"focus": state})
+            return state
+
+    def clear(self) -> dict[str, Any]:
+        return self.set(mode="auto")
+
+    def _write(self, state: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self.path)
+
+
+def _resolve_workspace_target(workspace: str | None, short_eda: str | None) -> str | None:
+    """Read optional project-level .eda-target.json pinned connection_id."""
+    if not workspace:
+        return None
+    try:
+        base = Path(workspace)
+    except OSError:
+        return None
+    for cand_dir in (base, base.parent):
+        cfg = cand_dir / ".eda-target.json"
+        if not cfg.is_file():
+            continue
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, Mapping):
+            continue
+        if short_eda and isinstance(data.get(short_eda), str) and data[short_eda].strip():
+            return data[short_eda].strip()
+        if isinstance(data.get("connection_id"), str) and data["connection_id"].strip():
+            return data["connection_id"].strip()
+    return None
+
+
 class VNextControlPlane:
-    """Single source of truth for vNext staging sync, 4 primitives, and durable job state."""
+    """Single source of truth for vNext staging sync, 4 primitives, topology, and durable jobs."""
 
     def __init__(
         self,
@@ -211,6 +354,7 @@ class VNextControlPlane:
         *,
         staging: StagingStore | None = None,
         jobs: VNextJobStore | None = None,
+        focus: FocusStore | None = None,
         event_bus: EventBus | None = None,
         transport_factory: Callable[[ConnectionSpec], Transport] | None = None,
         state_dir: str | Path | None = None,
@@ -221,10 +365,13 @@ class VNextControlPlane:
         self.staging = staging or StagingStore(
             base_dir / "vnext-staging.json", event_bus=self.events
         )
+        self.focus = focus or FocusStore(base_dir / "vnext-focus.json", event_bus=self.events)
         self.jobs = jobs or VNextJobStore(base_dir / "vnext-jobs.sqlite3")
         self._transport_factory = transport_factory
         self._transports: dict[str, Transport] = {}
         self._transport_lock = threading.RLock()
+        self._live_cache: dict[str, dict[str, Any]] = {}
+        self._live_cache_lock = threading.RLock()
 
     def close(self) -> None:
         with self._transport_lock:
@@ -282,19 +429,92 @@ class VNextControlPlane:
             self._drop_transport(spec.connection_id)
             raise
 
+    def _candidate_dict(self, spec: ConnectionSpec) -> dict[str, Any]:
+        return {
+            "connection_id": spec.connection_id,
+            "node_id": spec.effective_node_id(),
+            "kind": spec.kind,
+            "host": spec.host,
+            "eda": normalize_eda_short(spec.eda) or spec.eda,
+            "label": spec.label or spec.version or spec.connection_id,
+            "version": spec.version,
+            "install_root": spec.install_root,
+        }
+
+    def _check_focus_lock(self, spec: ConnectionSpec, *, mutating: bool) -> None:
+        if not mutating:
+            return
+        cur_focus = self.focus.get()
+        if (
+            cur_focus.get("mode") == "focus"
+            and cur_focus.get("locked")
+            and cur_focus.get("connection_id")
+            and cur_focus["connection_id"] != spec.connection_id
+        ):
+            raise TargetResolutionError(
+                f"Focus is locked to {cur_focus['connection_id']}; unlock focus before mutating "
+                f"{spec.connection_id}",
+                code="focus_locked",
+                details={
+                    "locked_connection_id": cur_focus["connection_id"],
+                    "requested_connection_id": spec.connection_id,
+                    "focus": cur_focus,
+                },
+            )
+
     def _resolve_connection(
         self,
         *,
         eda: str | None = None,
         connection: str | None = None,
+        node: str | None = None,
+        workspace: str | None = None,
+        mutating: bool = False,
     ) -> ConnectionSpec:
         vendor = eda_vendor_name(eda)
-        if connection:
-            return self.registry.resolve(connection_id=connection, eda=vendor)
-
-        # Infer connection from active staged batch if unambiguous.
-        batch = self.staging.snapshot()
         short_eda = normalize_eda_short(eda)
+
+        # Level 1: Explicit connection_id always wins (subject to hard lock if mutating).
+        if connection:
+            spec = self.registry.resolve(connection_id=connection, eda=vendor)
+            self._check_focus_lock(spec, mutating=mutating)
+            return spec
+
+        all_specs = self.registry.list()
+        eda_specs = [s for s in all_specs if not vendor or s.eda == vendor]
+
+        # Level 2: Explicit node_id (cross-node routing via Prompt).
+        if node:
+            node_key = node.strip().lower()
+            node_matches = [
+                s
+                for s in eda_specs
+                if s.effective_node_id().lower() == node_key
+                or (s.host and s.host.lower() == node_key)
+            ]
+            if len(node_matches) == 1:
+                self._check_focus_lock(node_matches[0], mutating=mutating)
+                return node_matches[0]
+            if len(node_matches) > 1:
+                cur_focus = self.focus.get()
+                if cur_focus.get("mode") == "focus" and cur_focus.get("connection_id"):
+                    focused = next(
+                        (s for s in node_matches if s.connection_id == cur_focus["connection_id"]),
+                        None,
+                    )
+                    if focused is not None:
+                        self._check_focus_lock(focused, mutating=mutating)
+                        return focused
+                raise TargetResolutionError(
+                    f"Node '{node}' has {len(node_matches)} matching {short_eda or 'EDA'} "
+                    "installs; specify connection_id explicitly.",
+                    code="ambiguous_target",
+                    details={"candidates": [self._candidate_dict(s) for s in node_matches]},
+                )
+            raise ValueError(f"No {short_eda or 'EDA'} connection registered on node '{node}'")
+
+        # Level 3: Active Staged Batch (Ctrl+Shift+A GUI selection anchor).
+        batch = self.staging.snapshot()
         staged_conns = {
             str(g.get("connection_id"))
             for g in batch.get("groups", [])
@@ -302,8 +522,40 @@ class VNextControlPlane:
             and (short_eda is None or normalize_eda_short(g.get("eda")) == short_eda)
         }
         if len(staged_conns) == 1:
-            return self.registry.resolve(connection_id=next(iter(staged_conns)), eda=vendor)
+            spec = self.registry.resolve(connection_id=next(iter(staged_conns)), eda=vendor)
+            self._check_focus_lock(spec, mutating=mutating)
+            return spec
 
+        # Level 4: Workspace-level .eda-target.json binding.
+        ws_conn = _resolve_workspace_target(workspace, short_eda)
+        if ws_conn:
+            spec = self.registry.resolve(connection_id=ws_conn, eda=vendor)
+            self._check_focus_lock(spec, mutating=mutating)
+            return spec
+
+        # Level 5: Soft / Locked Focus target matching requested EDA.
+        cur_focus = self.focus.get()
+        if cur_focus.get("mode") == "focus" and cur_focus.get("connection_id"):
+            focused = next(
+                (s for s in eda_specs if s.connection_id == cur_focus["connection_id"]), None
+            )
+            if focused is not None:
+                self._check_focus_lock(focused, mutating=mutating)
+                return focused
+
+        # Level 6: Unique single match (zero-config pass-through).
+        if len(eda_specs) == 1:
+            self._check_focus_lock(eda_specs[0], mutating=mutating)
+            return eda_specs[0]
+
+        # Level 7: Multi-target ambiguity safety guard (never guess silently).
+        if len(eda_specs) > 1:
+            raise TargetResolutionError(
+                f"{short_eda or 'requested EDA'} matches {len(eda_specs)} connections; "
+                "set a default focus or pass connection / node explicitly.",
+                code="ambiguous_target",
+                details={"candidates": [self._candidate_dict(s) for s in eda_specs]},
+            )
         return self.registry.resolve(eda=vendor)
 
     def _candidate_connections(
@@ -311,6 +563,7 @@ class VNextControlPlane:
         *,
         eda: str | None = None,
         connection: str | None = None,
+        node: str | None = None,
     ) -> list[ConnectionSpec]:
         vendor = eda_vendor_name(eda)
         if connection:
@@ -318,16 +571,112 @@ class VNextControlPlane:
         items = self.registry.list()
         if vendor:
             items = [item for item in items if item.eda == vendor]
+        if node:
+            node_key = node.strip().lower()
+            items = [
+                item
+                for item in items
+                if item.effective_node_id().lower() == node_key
+                or (item.host and item.host.lower() == node_key)
+            ]
         return items
+
+    def set_focus(
+        self,
+        *,
+        mode: str = "focus",
+        connection_id: str | None = None,
+        workspace: str | None = None,
+        locked: bool = False,
+    ) -> dict[str, Any]:
+        if mode == "auto" or not connection_id:
+            return self.focus.clear()
+        spec = self.registry.resolve(connection_id=connection_id)
+        short = normalize_eda_short(spec.eda) or spec.eda
+        ws_name = Path(workspace).name if workspace else None
+        ver_lbl = spec.label or spec.version or spec.connection_id
+        label = f"{ver_lbl} · {ws_name}" if ws_name else ver_lbl
+        return self.focus.set(
+            mode="focus",
+            connection_id=spec.connection_id,
+            node_id=spec.effective_node_id(),
+            eda=short,
+            workspace=workspace,
+            label=label,
+            locked=bool(locked),
+        )
+
+    def topology(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Build unified Node -> Installs -> Live Sessions topology tree + Focus state."""
+        if refresh:
+            self.sync_remote_staging()
+        nodes = self.registry.list_nodes()
+        cur_focus = self.focus.get()
+        # Auto-heal stale focus if its connection was removed.
+        registered_ids = {s.connection_id for s in self.registry.list()}
+        if (
+            cur_focus.get("mode") == "focus"
+            and cur_focus.get("connection_id")
+            and cur_focus["connection_id"] not in registered_ids
+        ):
+            cur_focus = self.focus.clear()
+
+        reachable_count = 0
+        live_session_count = 0
+        install_count = 0
+        with self._live_cache_lock:
+            cache_snap = dict(self._live_cache)
+
+        for node_obj in nodes:
+            node_reachable = False
+            for inst in node_obj["installs"]:
+                install_count += 1
+                cid = inst["connection_id"]
+                live = cache_snap.get(cid)
+                if live:
+                    inst["reachable"] = bool(live.get("reachable"))
+                    if live.get("version"):
+                        inst["version"] = live["version"]
+                        if inst["label"] == cid:
+                            inst["label"] = live["version"]
+                    inst["active_session"] = live.get("active_session")
+                    inst["live_sessions"] = live.get("live_sessions") or []
+                    inst["error"] = live.get("error")
+                    inst["checked_at"] = live.get("checked_at")
+                else:
+                    inst["reachable"] = None
+                    inst["active_session"] = None
+                    inst["live_sessions"] = []
+                if inst["reachable"]:
+                    reachable_count += 1
+                    node_reachable = True
+                sessions = inst.get("live_sessions") or []
+                if sessions:
+                    live_session_count += len(sessions)
+                elif inst.get("active_session"):
+                    live_session_count += 1
+            node_obj["reachable"] = node_reachable
+
+        return {
+            "focus": cur_focus,
+            "nodes": nodes,
+            "summary": {
+                "node_count": len(nodes),
+                "install_count": install_count,
+                "reachable_count": reachable_count,
+                "live_session_count": live_session_count,
+            },
+        }
 
     def sync_remote_staging(
         self,
         *,
         eda: str | None = None,
         connection: str | None = None,
+        node: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
         """Probe candidate connections, merge remote staged groups, and collect fingerprints."""
-        candidates = self._candidate_connections(eda=eda, connection=connection)
+        candidates = self._candidate_connections(eda=eda, connection=connection, node=node)
         connection_views: list[dict[str, Any]] = []
         live_fingerprints: dict[tuple[str, str], str] = {}
 
@@ -335,9 +684,12 @@ class VNextControlPlane:
             short = normalize_eda_short(spec.eda) or spec.eda
             view: dict[str, Any] = {
                 "connection_id": spec.connection_id,
+                "node_id": spec.effective_node_id(),
                 "eda": short,
                 "kind": spec.kind,
                 "host": spec.host,
+                "label": spec.label or spec.version or spec.connection_id,
+                "install_root": spec.install_root,
                 "reachable": False,
                 "active_session": None,
             }
@@ -354,7 +706,7 @@ class VNextControlPlane:
                     view["active_session"] = data.get("active_session")
                     if "live_sessions" in data:
                         view["live_sessions"] = data.get("live_sessions")
-                    view["version"] = data.get("version")
+                    view["version"] = data.get("version") or spec.version
                     fps = data.get("fingerprints") or {}
                     if isinstance(fps, Mapping):
                         for raw_key, fp in fps.items():
@@ -381,6 +733,9 @@ class VNextControlPlane:
                     view["error"] = (resp.error or {}).get("message") or resp.status
             except Exception as exc:
                 view["error"] = str(exc)
+            view["checked_at"] = utc_now()
+            with self._live_cache_lock:
+                self._live_cache[spec.connection_id] = dict(view)
             connection_views.append(view)
 
         return connection_views, live_fingerprints
@@ -392,12 +747,18 @@ class VNextControlPlane:
         *,
         eda: str | None = None,
         connection: str | None = None,
+        node: str | None = None,
     ) -> dict[str, Any]:
-        connections, live_fingerprints = self.sync_remote_staging(eda=eda, connection=connection)
+        connections, live_fingerprints = self.sync_remote_staging(
+            eda=eda, connection=connection, node=node
+        )
         batch = self.staging.snapshot()
         drift_warnings = self.staging.check_drift(live_fingerprints, connection_id=connection)
+        topo = self.topology(refresh=False)
         return {
             "status": "ok",
+            "focus": topo["focus"],
+            "nodes": topo["nodes"],
             "connections": connections,
             "staged_batch": batch,
             "drift_warnings": drift_warnings,
@@ -413,6 +774,7 @@ class VNextControlPlane:
         scope: str = "all",
         limit: int = 5,
         connection: str | None = None,
+        node: str | None = None,
     ) -> dict[str, Any]:
         short_eda = normalize_eda_short(eda)
         if not short_eda:
@@ -420,7 +782,9 @@ class VNextControlPlane:
         if scope not in {"all", "docs", "symbol"}:
             raise ValueError("scope must be all, docs, or symbol")
         limit = max(1, min(int(limit), 20))
-        spec = self._resolve_connection(eda=short_eda, connection=connection)
+        spec = self._resolve_connection(
+            eda=short_eda, connection=connection, node=node, mutating=False
+        )
 
         hits: list[dict[str, Any]] = []
         symbols: list[dict[str, Any]] = []
@@ -516,6 +880,7 @@ class VNextControlPlane:
         summary: str,
         validate_code: str | None = None,
         connection: str | None = None,
+        node: str | None = None,
         workspace: str | None = None,
         wait_seconds: int | None = None,
     ) -> dict[str, Any]:
@@ -531,7 +896,16 @@ class VNextControlPlane:
         if validate_code:
             _validate_python_entrypoint(validate_code, "validate")
 
-        spec = self._resolve_connection(eda=short_eda, connection=connection)
+        try:
+            spec = self._resolve_connection(
+                eda=short_eda,
+                connection=connection,
+                node=node,
+                workspace=workspace,
+                mutating=True,
+            )
+        except TargetResolutionError as exc:
+            return exc.to_dict()
 
         # Sync remote staging and verify fingerprint consistency before mutating.
         _, live_fingerprints = self.sync_remote_staging(connection=spec.connection_id)
@@ -603,9 +977,17 @@ class VNextControlPlane:
             }
 
         patch_id = "patch_" + idempotency_key[-16:]
+        cur_focus = self.focus.get()
+        focus_ws = (
+            str(cur_focus.get("workspace"))
+            if cur_focus.get("mode") == "focus"
+            and cur_focus.get("connection_id") == spec.connection_id
+            and cur_focus.get("workspace")
+            else None
+        )
         inferred_workspace = workspace or next(
             (str(g.get("workspace")) for g in relevant_groups if g.get("workspace")),
-            None,
+            focus_ws,
         )
         inferred_cellview = next(
             (str(g.get("cellview")) for g in relevant_groups if g.get("cellview")),
@@ -1039,6 +1421,7 @@ class VNextMCPHandler:
                 value = self.control.context(
                     eda=arguments.get("eda"),
                     connection=arguments.get("connection"),
+                    node=arguments.get("node"),
                 )
             elif name == "eda.docs":
                 value = self.control.docs(
@@ -1047,6 +1430,7 @@ class VNextMCPHandler:
                     scope=str(arguments.get("scope") or "all"),
                     limit=int(arguments.get("limit") or 5),
                     connection=arguments.get("connection"),
+                    node=arguments.get("node"),
                 )
             elif name == "eda.run":
                 value = self.control.run(
@@ -1056,6 +1440,7 @@ class VNextMCPHandler:
                     summary=str(arguments["summary"]),
                     validate_code=arguments.get("validate_code"),
                     connection=arguments.get("connection"),
+                    node=arguments.get("node"),
                     workspace=arguments.get("workspace"),
                     wait_seconds=arguments.get("wait_seconds"),
                 )

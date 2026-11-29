@@ -124,6 +124,13 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=18765)
     serve.add_argument("--token")
     serve.add_argument("--sync-interval", type=float, default=1.5)
+    ui_cmd = sub.add_parser(
+        "ui",
+        help="Open the built-in local EDA Environment Center web UI.",
+    )
+    ui_cmd.add_argument("--registry", type=Path)
+    ui_cmd.add_argument("--port", type=int, default=18765)
+    ui_cmd.add_argument("--no-open", action="store_true")
     connect = sub.add_parser(
         "connect",
         help="Auto-discover and zero-dep SSH provision local or remote EDA hosts.",
@@ -319,6 +326,49 @@ def main(argv: list[str] | None = None) -> int:
             sync_interval_seconds=args.sync_interval,
         )
         return 0
+    if args.command == "ui":
+        import urllib.request
+        import webbrowser
+
+        from .local_api import VNextHTTPServer, default_server_state_path
+        from .vnext_core import VNextControlPlane
+
+        state_path = default_server_state_path()
+        url = None
+        if state_path.is_file():
+            try:
+                info = json.loads(state_path.read_text(encoding="utf-8"))
+                api_url = str(info.get("api_url") or "").rstrip("/")
+                tok = str(info.get("token") or "")
+                if api_url and tok:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(f"{api_url}/v1/health", timeout=2.0) as resp:
+                        if resp.status == 200:
+                            url = f"{api_url}/ui?token={tok}"
+            except Exception:
+                url = None
+        if url:
+            print(json.dumps({"status": "running", "ui_url": url}, ensure_ascii=False))
+            if not args.no_open:
+                webbrowser.open(url)
+            return 0
+        control = VNextControlPlane(registry=ConnectionRegistry(args.registry))
+        server = VNextHTTPServer(control, port=args.port, sync_interval_seconds=1.5)
+        try:
+            info = server.start(write_state=True)
+            url = f"{info['api_url']}/ui?token={info['token']}"
+            print(json.dumps({"status": "started", "ui_url": url}, ensure_ascii=False), flush=True)
+            if not args.no_open:
+                webbrowser.open(url)
+            while True:
+                import time
+
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            server.stop()
+            control.close()
     if args.command == "connect":
         from .provisioner import connect_local_targets, provision_ssh_host
 

@@ -230,6 +230,55 @@ def _ansysem_env_var(root: str) -> str:
     return f"ANSYSEM_ROOT{m.group(1)}" if m else "ANSYSEM_ROOT"
 
 
+def _norm_root(root: str | None) -> str:
+    if not root:
+        return ""
+    return os.path.normcase(root.strip().rstrip("/\\"))
+
+
+def _resolve_provision_connection_id(
+    registry: ConnectionRegistry,
+    *,
+    prefix: str,
+    node_id: str,
+    vendor_eda: str,
+    default_suffix: str,
+    version_suffix: str,
+    install_root: str,
+    multi_in_call: bool,
+) -> str:
+    """Choose a stable, collision-free connection_id across repeated multi-version adds."""
+    existing = registry.list()
+    norm_new = _norm_root(install_root)
+    same_node_eda = [
+        spec
+        for spec in existing
+        if spec.effective_node_id().lower() == node_id.lower() and spec.eda == vendor_eda
+    ]
+    # 1. Exact same install_root on same node -> reuse existing connection_id idempotently
+    for spec in same_node_eda:
+        if spec.install_root and _norm_root(spec.install_root) == norm_new:
+            return spec.connection_id
+
+    # 2. Multiple selected in one call OR another different install_root already exists on this node
+    has_other_root = any(
+        spec.install_root and _norm_root(spec.install_root) != norm_new for spec in same_node_eda
+    )
+    if multi_in_call or has_other_root:
+        cand = f"{prefix}-{_safe_slug(version_suffix)}"[:64]
+        existing_ids = {spec.connection_id for spec in existing}
+        if cand not in existing_ids:
+            return cand
+        for idx in range(2, 50):
+            alt = f"{cand[:58]}-{idx}"
+            if alt not in existing_ids:
+                return alt
+        return cand
+
+    # 3. Single install on a clean node -> keep crisp default slug
+    return f"{prefix}-{default_suffix}"[:64]
+
+
 def _locate_package_root(
     package_name: str, extra_search_dirs: list[Path] | None = None
 ) -> Path | None:
@@ -539,9 +588,22 @@ def connect_local_targets(
     sel_ansys = [r.strip() for r in (ansysem_roots or []) if r.strip()] or (
         [info["ansysem_installed"][0]["root"]] if info["ansysem_installed"] else []
     )
+    ads_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ads", [])}
+    ansys_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ansysem", [])}
     if info["ads_bridge_available"] and sel_ads:
         for root in sel_ads:
-            cid = "local-ads" if len(sel_ads) == 1 else f"local-{_safe_slug(Path(root).name)}"[:64]
+            meta = ads_meta_by_root.get(_norm_root(root), {})
+            label = str(meta.get("name") or Path(root).name)
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix="local",
+                node_id="local",
+                vendor_eda="keysight-ads",
+                default_suffix="ads",
+                version_suffix=Path(root).name,
+                install_root=root,
+                multi_in_call=len(sel_ads) > 1,
+            )
             launch_py = (
                 f"import os,runpy,sys; os.environ['HPEESOF_DIR']={root!r}; "
                 "sys.argv=['ads_agent_bridge','runtime','serve']; "
@@ -553,13 +615,31 @@ def connect_local_targets(
                 kind="local",
                 command=(py, *utf8_flag, "-c", launch_py),
                 timeout_seconds=120.0,
+                node_id="local",
+                label=label,
+                version=label,
+                install_root=root,
             )
             registry.upsert(spec)
             registered_specs.append(spec)
     if info["ansysem_bridge_available"] and sel_ansys:
         for idx, root in enumerate(sel_ansys):
-            cid = "local-ansysem" if idx == 0 else f"local-ansysem-{idx + 1}"
+            meta = ansys_meta_by_root.get(_norm_root(root), {})
             env_var = _ansysem_env_var(root)
+            m = re.search(r"[/\\]v(\d{3})(?:[/\\]|$)", root)
+            ver_code = m.group(1) if m else str(idx + 1)
+            default_lbl = f"AEDT 20{ver_code[:2]}.{ver_code[2:]}" if m else Path(root).name
+            label = str(meta.get("name") or default_lbl)
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix="local",
+                node_id="local",
+                vendor_eda="ansys-electronics-desktop",
+                default_suffix="ansysem",
+                version_suffix=f"ansysem-{ver_code}",
+                install_root=root,
+                multi_in_call=len(sel_ansys) > 1,
+            )
             launch_py = (
                 f"import os,runpy,sys; os.environ['ANSYSEM_AGENT_ROOT']={root!r}; "
                 f"os.environ[{env_var!r}]={root!r}; "
@@ -572,6 +652,10 @@ def connect_local_targets(
                 kind="local",
                 command=(py, *utf8_flag, "-c", launch_py),
                 timeout_seconds=120.0,
+                node_id="local",
+                label=label,
+                version=label,
+                install_root=root,
             )
             registry.upsert(spec)
             registered_specs.append(spec)
@@ -732,8 +816,10 @@ def provision_ssh_host(
         )
 
     prefix = _safe_slug(connection_prefix or host.split("@")[-1])
+    node_id = _safe_slug(connection_prefix or host.split("@")[-1])
     remote_py = (remote_python or "").strip() or str(probe["python"])
-    display_env = [f"DISPLAY={display.strip()}"] if display and display.strip() else []
+    clean_display = display.strip() if display and display.strip() else None
+    display_env = [f"DISPLAY={clean_display}"] if clean_display else []
     registered_specs: list[ConnectionSpec] = []
 
     if "ads_agent_bridge" in bundle_meta["packages"]:
@@ -742,10 +828,16 @@ def provision_ssh_host(
                 (remote_python or "").strip()
                 or str(ads_info.get("bundled_python") or remote_py)
             )
-            suffix = (
-                "ads"
-                if len(chosen_ads) == 1
-                else _safe_slug(ads_info.get("name") or f"ads-{idx + 1}")
+            ver_name = str(ads_info.get("name") or f"ads-{idx + 1}")
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix=prefix,
+                node_id=node_id,
+                vendor_eda="keysight-ads",
+                default_suffix="ads",
+                version_suffix=ver_name,
+                install_root=str(ads_info["root"]),
+                multi_in_call=len(chosen_ads) > 1,
             )
             env_args = [
                 "/usr/bin/env",
@@ -755,13 +847,18 @@ def provision_ssh_host(
                 *display_env,
             ]
             spec = ConnectionSpec(
-                connection_id=f"{prefix}-{suffix}"[:64],
+                connection_id=cid,
                 eda="keysight-ads",
                 kind="ssh",
                 host=host,
                 ssh_options=tuple(ssh_options),
                 timeout_seconds=180.0,
                 command=(*env_args, ads_py, "-m", "ads_agent_bridge", "runtime", "serve"),
+                node_id=node_id,
+                label=ver_name,
+                version=ver_name,
+                install_root=str(ads_info["root"]),
+                display=clean_display,
             )
             registry.upsert(spec)
             registered_specs.append(spec)
@@ -769,10 +866,17 @@ def provision_ssh_host(
     if "ansysem_agent_bridge" in bundle_meta["packages"]:
         for idx, ansys_info in enumerate(chosen_ansys):
             env_var = str(ansys_info.get("env_var") or _ansysem_env_var(ansys_info["root"]))
-            suffix = (
-                "ansysem"
-                if len(chosen_ansys) == 1
-                else _safe_slug(f"ansysem-{ansys_info.get('version_code') or idx + 1}")
+            ver_code = str(ansys_info.get("version_code") or idx + 1)
+            ver_name = str(ansys_info.get("name") or f"AEDT {ver_code}")
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix=prefix,
+                node_id=node_id,
+                vendor_eda="ansys-electronics-desktop",
+                default_suffix="ansysem",
+                version_suffix=f"ansysem-{ver_code}",
+                install_root=str(ansys_info["root"]),
+                multi_in_call=len(chosen_ansys) > 1,
             )
             env_args = [
                 "/usr/bin/env",
@@ -783,13 +887,18 @@ def provision_ssh_host(
                 *display_env,
             ]
             spec = ConnectionSpec(
-                connection_id=f"{prefix}-{suffix}"[:64],
+                connection_id=cid,
                 eda="ansys-electronics-desktop",
                 kind="ssh",
                 host=host,
                 ssh_options=tuple(ssh_options),
                 timeout_seconds=180.0,
                 command=(*env_args, remote_py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
+                node_id=node_id,
+                label=ver_name,
+                version=ver_name,
+                install_root=str(ansys_info["root"]),
+                display=clean_display,
             )
             registry.upsert(spec)
             registered_specs.append(spec)

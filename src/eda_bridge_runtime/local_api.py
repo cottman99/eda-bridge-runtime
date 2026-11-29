@@ -223,6 +223,16 @@ class VNextHTTPServer:
                     self.send_header(key, val)
                 self.end_headers()
 
+            def _send_html(self, status: int, html: str) -> None:
+                body = html.encode("utf-8")
+                self.send_response(status)
+                self._add_cors()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def _is_authorized(self, query: dict[str, list[str]]) -> bool:
                 auth = self.headers.get("Authorization") or ""
                 if auth.startswith("Bearer ") and secrets.compare_digest(
@@ -261,8 +271,36 @@ class VNextHTTPServer:
                     return
 
                 try:
+                    if path in {"/ui", "/ui/"}:
+                        from .web_ui import render_environment_ui
+
+                        self._send_html(
+                            200,
+                            render_environment_ui(api_url=outer.base_url, token=outer.token),
+                        )
+                        return
                     if path == "/v1/events":
                         self._serve_sse(query)
+                        return
+                    if path == "/v1/topology":
+                        do_refresh = (query.get("refresh") or ["0"])[0] in {"1", "true", "yes"}
+                        topo = outer.control.topology(refresh=do_refresh)
+                        if do_refresh:
+                            outer.control.events.publish("topology.updated", topo)
+                        self._send_json(200, topo)
+                        return
+                    if path == "/v1/nodes":
+                        self._send_json(
+                            200,
+                            {
+                                "nodes": outer.control.registry.list_nodes(),
+                                "focus": outer.control.focus.get(),
+                                "local": discover_local_targets(),
+                            },
+                        )
+                        return
+                    if path == "/v1/focus":
+                        self._send_json(200, {"focus": outer.control.focus.get()})
                         return
                     if path == "/v1/targets":
                         self._send_json(
@@ -271,6 +309,8 @@ class VNextHTTPServer:
                                 "targets": [
                                     item.to_dict() for item in outer.control.registry.list()
                                 ],
+                                "nodes": outer.control.registry.list_nodes(),
+                                "focus": outer.control.focus.get(),
                                 "local": discover_local_targets(),
                             },
                         )
@@ -278,7 +318,10 @@ class VNextHTTPServer:
                     if path == "/v1/context":
                         eda = (query.get("eda") or [None])[0]
                         conn = (query.get("connection") or [None])[0]
-                        self._send_json(200, outer.control.context(eda=eda, connection=conn))
+                        node = (query.get("node") or [None])[0]
+                        self._send_json(
+                            200, outer.control.context(eda=eda, connection=conn, node=node)
+                        )
                         return
                     if path == "/v1/staging":
                         if (query.get("sync") or ["0"])[0] in {"1", "true", "yes"}:
@@ -359,15 +402,35 @@ class VNextHTTPServer:
                             )
                         else:
                             raise ValueError(f"Unsupported target kind: {kind!r}")
+                        topo = outer.control.topology(refresh=False)
                         outer.control.events.publish(
                             "targets.updated",
                             {
                                 "targets": [
                                     item.to_dict() for item in outer.control.registry.list()
-                                ]
+                                ],
+                                "nodes": topo["nodes"],
+                                "focus": topo["focus"],
                             },
                         )
+                        outer.control.events.publish("topology.updated", topo)
                         self._send_json(200, result)
+                        return
+                    if path == "/v1/focus":
+                        req_mode = str(
+                            body.get("mode")
+                            or ("focus" if body.get("connection_id") else "auto")
+                        )
+                        focus_state = outer.control.set_focus(
+                            mode=req_mode,
+                            connection_id=body.get("connection_id"),
+                            workspace=body.get("workspace"),
+                            locked=bool(body.get("locked", False)),
+                        )
+                        outer.control.events.publish(
+                            "topology.updated", outer.control.topology(refresh=False)
+                        )
+                        self._send_json(200, {"focus": focus_state})
                         return
                     if path == "/v1/staging/groups":
                         result = outer.control.staging.upsert_group(body)
@@ -413,6 +476,22 @@ class VNextHTTPServer:
                         )
                         self._send_json(200, batch)
                         return
+                    if parsed.path == "/v1/focus":
+                        req_mode = str(
+                            body.get("mode")
+                            or ("focus" if body.get("connection_id") else "auto")
+                        )
+                        focus_state = outer.control.set_focus(
+                            mode=req_mode,
+                            connection_id=body.get("connection_id"),
+                            workspace=body.get("workspace"),
+                            locked=bool(body.get("locked", False)),
+                        )
+                        outer.control.events.publish(
+                            "topology.updated", outer.control.topology(refresh=False)
+                        )
+                        self._send_json(200, {"focus": focus_state})
+                        return
                     self._send_json(404, {"error": f"not found: {parsed.path}"})
                 except Exception as exc:
                     self._send_json(400, {"error": str(exc)})
@@ -432,19 +511,57 @@ class VNextHTTPServer:
                                 outer._mcp_sessions.pop(sid, None)
                         self._send_empty(204)
                         return
-                    if path.startswith("/v1/targets/"):
-                        conn_id = urllib.parse.unquote(path[len("/v1/targets/") :]).strip("/")
-                        removed = outer.control.registry.remove(conn_id)
-                        if removed:
-                            outer.control._drop_transport(conn_id)
+                    if path == "/v1/focus":
+                        focus_state = outer.control.focus.clear()
+                        outer.control.events.publish(
+                            "topology.updated", outer.control.topology(refresh=False)
+                        )
+                        self._send_json(200, {"focus": focus_state})
+                        return
+                    if path.startswith("/v1/nodes/"):
+                        node_id = urllib.parse.unquote(path[len("/v1/nodes/") :]).strip("/")
+                        removed_ids = outer.control.registry.remove_node(node_id)
+                        if removed_ids:
+                            for cid in removed_ids:
+                                outer.control._drop_transport(cid)
+                            topo = outer.control.topology(refresh=False)
                             outer.control.events.publish(
                                 "targets.updated",
                                 {
                                     "targets": [
                                         item.to_dict() for item in outer.control.registry.list()
-                                    ]
+                                    ],
+                                    "nodes": topo["nodes"],
+                                    "focus": topo["focus"],
                                 },
                             )
+                            outer.control.events.publish("topology.updated", topo)
+                        self._send_json(
+                            200 if removed_ids else 404,
+                            {
+                                "removed": bool(removed_ids),
+                                "node_id": node_id,
+                                "removed_connections": removed_ids,
+                            },
+                        )
+                        return
+                    if path.startswith("/v1/targets/"):
+                        conn_id = urllib.parse.unquote(path[len("/v1/targets/") :]).strip("/")
+                        removed = outer.control.registry.remove(conn_id)
+                        if removed:
+                            outer.control._drop_transport(conn_id)
+                            topo = outer.control.topology(refresh=False)
+                            outer.control.events.publish(
+                                "targets.updated",
+                                {
+                                    "targets": [
+                                        item.to_dict() for item in outer.control.registry.list()
+                                    ],
+                                    "nodes": topo["nodes"],
+                                    "focus": topo["focus"],
+                                },
+                            )
+                            outer.control.events.publish("topology.updated", topo)
                         self._send_json(
                             200 if removed else 404,
                             {"removed": removed, "connection_id": conn_id},
@@ -504,10 +621,13 @@ class VNextHTTPServer:
                 self.end_headers()
                 try:
                     # Send initial snapshot event immediately so UI hydrates on connect.
+                    topo = outer.control.topology(refresh=False)
                     init_payload = json.dumps(
                         {
                             "batch": outer.control.staging.snapshot(),
                             "jobs": outer.control.jobs.list_recent(limit=15),
+                            "focus": topo["focus"],
+                            "topology": topo,
                         },
                         ensure_ascii=False,
                     )

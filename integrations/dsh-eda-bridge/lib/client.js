@@ -11,22 +11,24 @@ window.__ModuleLoader__.load({
 
     const DOCK_CSS = `
 .eda-dock {
-  --eda-bg: var(--dsw-alias-bg-layer-1, rgba(248, 250, 252, 0.92));
-  --eda-bg-2: var(--dsw-alias-bg-layer-2, rgba(241, 245, 249, 0.85));
+  --eda-bg: var(--dsw-alias-bg-layer-1, rgba(248, 250, 252, 0.94));
+  --eda-bg-2: var(--dsw-alias-bg-layer-2, rgba(241, 245, 249, 0.90));
+  --eda-card: var(--dsw-alias-bg-base, #ffffff);
   --eda-border: var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.24));
-  --eda-border-2: var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.36));
+  --eda-border-2: var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.38));
   --eda-fg: var(--dsw-alias-label-primary, #0f172a);
   --eda-fg-2: var(--dsw-alias-label-secondary, #475569);
   --eda-fg-3: var(--dsw-alias-label-tertiary, #64748b);
   --eda-hover: var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.14));
   --eda-brand: var(--dsw-alias-button-primary-fill, #2563eb);
-  --eda-brand-hover: var(--dsw-alias-button-primary-hover, #1d4ed8);
-  --eda-err: var(--dsw-alias-state-error-primary, #dc2626);
+  --eda-brand-h: var(--dsw-alias-button-primary-hover, #1d4ed8);
   --eda-ok: #16a34a;
   --eda-warn: #d97706;
+  --eda-err: #dc2626;
   --eda-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --eda-mono: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   --eda-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  position: relative;
   font-family: var(--eda-font);
   font-size: 12px;
   line-height: 1.35;
@@ -42,810 +44,687 @@ window.__ModuleLoader__.load({
   container-type: inline-size;
 }
 .eda-dock *, .eda-dock *::before, .eda-dock *::after { box-sizing: border-box; }
-.eda-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-height: 34px;
-  padding: 4px 6px;
-  border-radius: var(--dsw-radius-lg, 12px);
-  background: var(--eda-bg);
-  border: 1px solid var(--eda-border);
-  transition: border-color 180ms var(--eda-ease), background 180ms var(--eda-ease);
-}
-.eda-strip:focus-within { border-color: var(--eda-border-2); }
-.eda-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  color: var(--eda-fg-2);
-  flex: 0 0 auto;
-}
-.eda-div {
-  width: 1px;
-  height: 16px;
-  background: var(--eda-border);
-  flex: 0 0 auto;
-}
-.eda-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--eda-fg-2);
-  font: inherit;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 150ms var(--eda-ease), color 150ms var(--eda-ease), border-color 150ms var(--eda-ease);
-}
-.eda-btn:hover:not(:disabled) { background: var(--eda-hover); color: var(--eda-fg); }
-.eda-btn:focus-visible { outline: 2px solid var(--eda-brand); outline-offset: 1px; }
-.eda-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.eda-btn-icon { width: 26px; padding: 0; }
-.eda-btn-active { background: var(--eda-hover); color: var(--eda-fg); border-color: var(--eda-border-2); }
-.eda-btn-primary {
-  background: var(--eda-brand);
-  color: #ffffff;
-  padding: 0 10px;
-}
-.eda-btn-primary:hover:not(:disabled) { background: var(--eda-brand-hover); color: #ffffff; }
-.eda-btn-danger { color: var(--eda-err); }
-.eda-btn-danger:hover:not(:disabled) { background: rgba(220, 38, 38, 0.1); color: var(--eda-err); }
-.eda-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 1 1 160px;
-  min-width: 120px;
-  height: 26px;
-  padding: 0 4px 0 8px;
-  border-radius: 7px;
-  background: var(--eda-bg-2);
-  border: 1px solid var(--eda-border);
-  transition: border-color 150ms var(--eda-ease);
-}
-.eda-input-wrap:focus-within { border-color: var(--eda-brand); }
-.eda-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--eda-fg);
-  font-family: var(--eda-mono);
-  font-size: 11.5px;
-}
-.eda-input::placeholder { color: var(--eda-fg-3); }
-.eda-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--eda-border);
-  background: var(--eda-bg-2);
-  color: var(--eda-fg);
-  font-size: 11.5px;
-  font-weight: 500;
-  max-width: 100%;
-  transition: border-color 150ms var(--eda-ease), background 150ms var(--eda-ease);
-}
-.eda-chip-toggle { cursor: pointer; user-select: none; }
-.eda-chip-toggle:hover { border-color: var(--eda-border-2); }
-.eda-chip-selected {
-  border-color: var(--eda-brand);
-  background: color-mix(in srgb, var(--eda-brand) 12%, transparent);
-}
-.eda-chip-x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 999px;
-  border: none;
-  background: transparent;
-  color: var(--eda-fg-3);
-  cursor: pointer;
-  padding: 0;
-  margin-right: -3px;
-}
-.eda-chip-x:hover { background: var(--eda-hover); color: var(--eda-fg); }
-.eda-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--eda-ok);
-  flex: 0 0 auto;
-}
-.eda-dot-busy { background: var(--eda-brand); animation: eda-pulse 1.1s ease-in-out infinite; }
-.eda-dot-err { background: var(--eda-err); }
-.eda-dot-warn { background: var(--eda-warn); }
-.eda-tag {
-  font-family: var(--eda-mono);
-  font-size: 10.5px;
-  color: var(--eda-fg-3);
-  font-variant-numeric: tabular-nums;
-}
-.eda-drawer {
-  padding: 8px 10px;
-  border-radius: var(--dsw-radius-lg, 12px);
-  background: var(--eda-bg);
-  border: 1px solid var(--eda-border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  animation: eda-reveal 180ms var(--eda-ease);
-}
-.eda-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.eda-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.eda-field > .eda-input-wrap {
-  flex: 0 0 auto;
-  width: 100%;
-  height: 28px;
-}
-.eda-field-label {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--eda-fg-3);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.eda-err-strip {
+
+/* L0: Whisper-quiet single-line composer bar */
+.eda-l0 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 5px 8px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--eda-err) 35%, transparent);
-  background: color-mix(in srgb, var(--eda-err) 7%, var(--eda-bg));
-  color: var(--eda-err);
-  animation: eda-reveal 160ms var(--eda-ease);
+  gap: 6px;
+  min-height: 30px;
 }
+.eda-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  max-width: calc(100% - 36px);
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--eda-border);
+  background: var(--eda-bg);
+  color: var(--eda-fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms var(--eda-ease), background 150ms var(--eda-ease);
+}
+.eda-pill:hover, .eda-pill[aria-expanded="true"] {
+  border-color: var(--eda-border-2);
+  background: var(--eda-card);
+}
+.eda-pill-locked {
+  border-color: color-mix(in srgb, var(--eda-warn) 55%, var(--eda-border));
+}
+.eda-dot {
+  width: 6px; height: 6px; border-radius: 999px; flex: 0 0 auto;
+  background: var(--eda-ok);
+}
+.eda-dot-off { background: var(--eda-fg-3); opacity: 0.55; }
+.eda-dot-warn { background: var(--eda-warn); }
+.eda-dot-err { background: var(--eda-err); }
+.eda-dot-busy { background: var(--eda-brand); animation: eda-pulse 1.1s ease-in-out infinite; }
+.eda-trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.eda-muted { color: var(--eda-fg-3); font-family: var(--eda-mono); font-size: 11px; }
+.eda-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 9px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--eda-fg-2); font: inherit; font-weight: 500; white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer; transition: background 140ms var(--eda-ease), color 140ms var(--eda-ease), border-color 140ms var(--eda-ease);
+}
+.eda-btn:hover:not(:disabled) { background: var(--eda-hover); color: var(--eda-fg); }
+.eda-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.eda-btn-icon { width: 26px; padding: 0; }
+.eda-btn-out { border-color: var(--eda-border-2); background: var(--eda-card); color: var(--eda-fg); }
+.eda-btn-pri { background: var(--eda-brand); color: #fff; border-color: var(--eda-brand); }
+.eda-btn-pri:hover:not(:disabled) { background: var(--eda-brand-h); color: #fff; }
+.eda-btn-danger { color: var(--eda-err); }
+.eda-btn-danger:hover:not(:disabled) { background: rgba(220,38,38,0.10); color: var(--eda-err); }
+.eda-btn-active { background: color-mix(in srgb, var(--eda-brand) 12%, transparent); color: var(--eda-brand); border-color: color-mix(in srgb, var(--eda-brand) 35%, transparent); }
+
+/* Transient strips (StagingBar / PatchCard) */
+.eda-strip {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  min-height: 34px; padding: 4px 8px;
+  border-radius: var(--dsw-radius-lg, 11px);
+  background: var(--eda-bg); border: 1px solid var(--eda-border);
+}
+.eda-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 23px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--eda-border); background: var(--eda-card);
+  color: var(--eda-fg); font-size: 11.5px; font-weight: 500; max-width: 100%;
+}
+.eda-chip-x {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; border-radius: 999px; border: none;
+  background: transparent; color: var(--eda-fg-3); cursor: pointer; padding: 0; margin-right: -3px;
+}
+.eda-chip-x:hover { background: var(--eda-hover); color: var(--eda-fg); }
+.eda-tag { font-family: var(--eda-mono); font-size: 10.5px; color: var(--eda-fg-3); }
 .eda-spacer { flex: 1 1 auto; }
-.eda-trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-@container (max-width: 460px) {
-  .eda-grid { grid-template-columns: 1fr; }
-  .eda-hide-sm { display: none; }
-  .eda-trunc { max-width: 112px; }
+
+/* L1: Floating Topology & Focus Popover */
+.eda-pop {
+  position: absolute;
+  left: var(--dsh-composer-dock-inset, 14px);
+  bottom: calc(100% + 6px);
+  width: min(410px, calc(100% - 28px));
+  background: var(--eda-card);
+  border: 1px solid var(--eda-border-2);
+  border-radius: 13px;
+  box-shadow: 0 18px 46px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
+  z-index: 60;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
-.eda-connected-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.eda-connected-strip::-webkit-scrollbar { display: none; }
-.eda-picker-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
-@keyframes eda-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.82); } }
-@keyframes eda-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+.eda-pop-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 8px 10px; border-bottom: 1px solid var(--eda-border);
+  background: var(--eda-bg);
+}
+.eda-pop-body {
+  max-height: 268px; overflow-y: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.eda-node-grp { display: flex; flex-direction: column; gap: 3px; }
+.eda-node-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 2px 6px; font-size: 11px; font-weight: 700; color: var(--eda-fg-3);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.eda-inst-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--eda-fg); font: inherit; text-align: left; cursor: pointer;
+}
+.eda-inst-row:hover { background: var(--eda-hover); }
+.eda-inst-row.sel {
+  background: color-mix(in srgb, var(--eda-brand) 10%, transparent);
+  border-color: color-mix(in srgb, var(--eda-brand) 36%, transparent);
+}
+.eda-pop-ft {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 7px 10px; border-top: 1px solid var(--eda-border); background: var(--eda-bg);
+}
+
+/* L2: Dedicated Environment Center Modal */
+.eda-backdrop {
+  position: fixed; inset: 0; z-index: 9999;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 18px;
+  font-family: var(--eda-font);
+  font-size: 12.5px;
+  color: var(--eda-fg);
+}
+.eda-modal {
+  width: min(740px, 100%);
+  max-height: min(560px, calc(100vh - 36px));
+  background: var(--eda-card);
+  border: 1px solid var(--eda-border-2);
+  border-radius: 15px;
+  box-shadow: 0 28px 72px rgba(15, 23, 42, 0.28);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.eda-modal-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--eda-border); background: var(--eda-bg);
+}
+.eda-modal-bd {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr; overflow: hidden;
+}
+@media (max-width: 620px) {
+  .eda-modal-bd { grid-template-columns: 1fr; overflow-y: auto; }
+}
+.eda-modal-nav {
+  border-right: 1px solid var(--eda-border); background: var(--eda-bg);
+  padding: 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
+}
+.eda-modal-main {
+  padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+}
+.eda-nav-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; padding: 8px 9px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--eda-fg); font: inherit; text-align: left; cursor: pointer;
+}
+.eda-nav-btn:hover { background: var(--eda-hover); }
+.eda-nav-btn.on {
+  background: var(--eda-card); border-color: var(--eda-border-2);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05); font-weight: 600;
+}
+.eda-seg {
+  display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px;
+  background: var(--eda-bg-2); width: fit-content;
+}
+.eda-seg button {
+  border: 0; background: transparent; padding: 5px 11px; border-radius: 7px;
+  font: inherit; font-weight: 600; color: var(--eda-fg-2); cursor: pointer;
+}
+.eda-seg button.on { background: var(--eda-card); color: var(--eda-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.eda-inp-row { display: flex; gap: 6px; align-items: center; }
+.eda-inp {
+  flex: 1; min-width: 0; height: 30px; padding: 0 10px;
+  border-radius: 8px; border: 1px solid var(--eda-border-2);
+  background: var(--eda-card); color: var(--eda-fg);
+  font-family: var(--eda-mono); font-size: 12px; outline: none;
+}
+.eda-inp:focus { border-color: var(--eda-brand); }
+.eda-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 11px; border: 1px solid var(--eda-border); border-radius: 10px;
+  background: var(--eda-bg);
+}
+.eda-card.sel {
+  border-color: var(--eda-brand);
+  background: color-mix(in srgb, var(--eda-brand) 8%, var(--eda-card));
+}
+.eda-err-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 9px;
+  background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.28);
+  color: var(--eda-err); font-size: 11.5px;
+}
+@container (max-width: 440px) { .eda-hide-sm { display: none; } }
+@keyframes eda-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 `;
 
-    function ensureStyle() {
-      if (typeof document === "undefined" || document.getElementById("dsh-eda-dock-css")) return;
+    function injectCssOnce() {
+      if (typeof document === "undefined" || document.getElementById("eda-dock-css")) return;
       const el = document.createElement("style");
-      el.id = "dsh-eda-dock-css";
+      el.id = "eda-dock-css";
       el.textContent = DOCK_CSS;
       document.head.appendChild(el);
     }
 
-    function Svg({ d, size = 14, viewBox = "0 0 16 16" }) {
-      const paths = Array.isArray(d) ? d : [d];
+    function Svg({ d, size = 14 }) {
       return React.createElement(
         "svg",
         {
-          width: size,
-          height: size,
-          viewBox,
-          fill: "none",
-          stroke: "currentColor",
-          strokeWidth: 1.55,
-          strokeLinecap: "round",
-          strokeLinejoin: "round",
-          "aria-hidden": "true",
-          style: { flexShrink: 0 },
+          width: size, height: size, viewBox: "0 0 24 24", fill: "none",
+          stroke: "currentColor", strokeWidth: 1.85, strokeLinecap: "round", strokeLinejoin: "round",
+          style: { flex: "0 0 auto", display: "block" },
         },
-        ...paths.map((p, i) => React.createElement("path", { key: i, d: p })),
+        ...(Array.isArray(d) ? d : [d]).map((p, i) => React.createElement("path", { key: i, d: p })),
       );
     }
 
     const ICONS = {
-      chip: ["M5 5h6v6H5z", "M6.5 2v3", "M9.5 2v3", "M6.5 11v3", "M9.5 11v3", "M2 6.5h3", "M2 9.5h3", "M11 6.5h3", "M11 9.5h3"],
-      laptop: ["M3 4.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v5.5H3V4.5z", "M1.5 12h13"],
-      server: ["M2.5 3.5h11v3.5h-11z", "M2.5 9h11v3.5h-11z", "M5 5.25h.01", "M5 10.75h.01"],
-      arrow: ["M3.5 8h9", "M9 4.5L12.5 8 9 11.5"],
-      sliders: ["M2.5 4.5h11", "M2.5 11.5h11", "M6 2.75v3.5", "M10.5 9.75v3.5"],
-      copy: ["M5.5 5.5h7v8h-7z", "M3.5 10.5v-7h7"],
-      check: ["M3.5 8.5l3 3 6-6.5"],
-      undo: ["M4.5 6.5H10a3 3 0 1 1 0 6H7", "M6.5 4L4 6.5 6.5 9"],
-      plus: ["M8 3.5v9", "M3.5 8h9"],
-      x: ["M4.5 4.5l7 7", "M11.5 4.5l-7 7"],
-      alert: ["M8 2.5L14 13H2L8 2.5z", "M8 6.5v3", "M8 11.2h.01"],
-      send: ["M2.5 8l11-5-3 10-2.5-3.5L2.5 8z"],
+      chip: ["M9 9h6v6H9z", "M5 5h14v14H5z", "M9 2v3", "M15 2v3", "M9 19v3", "M15 19v3", "M2 9h3", "M2 15h3", "M19 9h3", "M19 15h3"],
+      chevDown: "M6 9l6 6 6-6",
+      gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"],
+      lock: ["M7 11V7a5 5 0 0 1 10 0v4", "M5 11h14v10H5z"],
+      unlock: ["M7 11V7a5 5 0 0 1 9.9-1", "M5 11h14v10H5z"],
+      refresh: ["M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6"],
+      plus: ["M12 5v14", "M5 12h14"],
+      x: ["M18 6L6 18", "M6 6l12 12"],
+      check: "M20 6L9 17l-5-5",
+      send: ["M22 2L11 13", "M22 2l-7 20-4-9-9-4 20-7z"],
+      undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13"],
+      spark: "M12 3l2.2 6.2L20 12l-5.8 2.8L12 21l-2.2-6.2L4 12l5.8-2.8z",
+      copy: ["M9 9h11v11H9z", "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"],
+      alert: ["M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z", "M12 9v4", "M12 17h.01"],
+      sliders: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M1 14h6", "M9 8h6", "M17 16h6"],
+      arrow: ["M5 12h14", "M13 6l6 6-6 6"],
+      trash: ["M3 6h18", "M8 6V4h8v2", "M6 6l1 14h10l1-14"],
+      ext: ["M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6", "M15 3h6v6", "M10 14L21 3"],
     };
 
-    function shortTargetLabel(t) {
-      const eda = String(t.eda || "").includes("ads") ? "ADS" : "HFSS";
-      const id = String(t.connection_id || "");
-      const host = t.kind === "local" ? "local" : (t.host || id);
-      return { eda, host, id };
-    }
-
-    async function copyToClipboard(text) {
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-          return true;
-        }
-      } catch {}
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-        return true;
-      } catch {
-        return false;
-      }
-    }
-
-    function makeClient(apiUrl, token) {
+    function createBrowserClient(apiUrl, token) {
       const base = apiUrl.replace(/\/+$/, "");
       const req = async (p, init = {}) => {
         const headers = { Authorization: `Bearer ${token}`, ...(init.headers || {}) };
         if (init.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
         const resp = await fetch(`${base}${p}`, { ...init, headers });
         const text = await resp.text();
-        const parsed = text ? JSON.parse(text) : {};
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
         if (!resp.ok) {
-          const err = new Error(String(parsed?.error?.message || parsed?.error || `HTTP ${resp.status}`));
-          err.code = parsed?.error_code || `http_${resp.status}`;
-          err.diagnostics = parsed?.diagnostics || null;
+          const err = new Error(String(data?.error?.message || data?.error || `HTTP ${resp.status}`));
+          err.code = data?.error?.code || `http_${resp.status}`;
+          err.diagnostics = data?.diagnostics || null;
           throw err;
         }
-        return parsed;
+        return data;
       };
       return {
-        fetchTargets: () => req("/v1/targets"),
+        apiUrl: base,
+        token,
+        uiUrl: `${base}/ui?token=${encodeURIComponent(token)}`,
+        fetchTopology: (refresh = false) => req(`/v1/topology${refresh ? "?refresh=1" : ""}`),
+        fetchStaging: () => req("/v1/staging"),
+        fetchJobs: () => req("/v1/jobs?limit=10"),
         probeTarget: (body) => req("/v1/targets/probe", { method: "POST", body: JSON.stringify(body) }),
         connectTarget: (body) => req("/v1/targets/connect", { method: "POST", body: JSON.stringify(body) }),
-        removeTarget: (id) => req(`/v1/targets/${encodeURIComponent(id)}`, { method: "DELETE" }),
-        deleteGroup: (id) => req(`/v1/staging/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
+        removeTarget: (cid) => req(`/v1/targets/${encodeURIComponent(cid)}`, { method: "DELETE" }),
+        removeNode: (nid) => req(`/v1/nodes/${encodeURIComponent(nid)}`, { method: "DELETE" }),
+        setFocus: (body) => req("/v1/focus", { method: "POST", body: JSON.stringify(body) }),
+        deleteGroup: (gid) => req(`/v1/staging/groups/${encodeURIComponent(gid)}`, { method: "DELETE" }),
         clearStaging: () => req("/v1/staging", { method: "DELETE" }),
-        dispatchBatch: (note) => req("/v1/staging/dispatch", { method: "POST", body: JSON.stringify(note ? { global_note: note } : {}) }),
-        fetchJobs: (limit = 8) => req(`/v1/jobs?limit=${limit}`),
-        jobAction: (id, action) => req(`/v1/jobs/${encodeURIComponent(id)}/action`, { method: "POST", body: JSON.stringify({ action }) }),
-        subscribeEvents(onEvent) {
-          const ac = new AbortController();
-          (async () => {
-            try {
-              const resp = await fetch(`${base}/v1/events?token=${encodeURIComponent(token)}`, {
-                headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-                signal: ac.signal,
-              });
-              if (!resp.ok || !resp.body) return;
-              const reader = resp.body.getReader();
-              const dec = new TextDecoder();
-              let buf = "", evName = "message";
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buf += dec.decode(value, { stream: true });
-                const lines = buf.split(/\r?\n/);
-                buf = lines.pop() ?? "";
-                for (const line of lines) {
-                  if (line.startsWith("event:")) evName = line.slice(6).trim();
-                  else if (line.startsWith("data:")) {
-                    const raw = line.slice(5).trim();
-                    if (raw) { try { onEvent({ event: evName, data: JSON.parse(raw) }); } catch {} }
-                  }
-                }
-              }
-            } catch {}
-          })();
-          return () => ac.abort();
+        dispatchBatch: () => req("/v1/staging/dispatch", { method: "POST", body: "{}" }),
+        jobAction: (jid, action) => req(`/v1/jobs/${encodeURIComponent(jid)}/action`, { method: "POST", body: JSON.stringify({ action }) }),
+        subscribe(onEv) {
+          const es = new EventSource(`${base}/v1/events?token=${encodeURIComponent(token)}`);
+          const bind = (name) => es.addEventListener(name, (e) => { try { onEv(name, JSON.parse(e.data)); } catch {} });
+          ["snapshot", "topology.updated", "focus.updated", "targets.updated", "staging.updated", "staging.dispatched", "job.progress", "job.done", "job.accepted", "job.rolled_back"].forEach(bind);
+          return () => es.close();
         },
       };
     }
 
+    function formatInstallTitle(inst) {
+      const raw = String(inst?.version || inst?.label || inst?.connection_id || "").trim();
+      if (inst?.eda === "ads") {
+        const clean = raw.replace(/^ADS[\s._-]*/i, "");
+        return clean ? `ADS ${clean}` : "ADS";
+      }
+      if (inst?.eda === "ansysem") {
+        const clean = raw.replace(/^(AEDT|AnsysEM|HFSS)[\s._-]*/i, "");
+        return clean ? `AEDT ${clean}` : "AEDT";
+      }
+      return raw || String(inst?.eda || "EDA").toUpperCase();
+    }
+
+    function shortSessionLabel(inst) {
+      const s = inst?.active_session;
+      if (!s) return inst?.reachable === true ? "ready" : inst?.reachable === false ? "offline" : "";
+      const parts = [];
+      if (s.display) parts.push(String(s.display));
+      if (s.workspace) parts.push(String(s.workspace).split(/[\\/]/).filter(Boolean).pop());
+      else if (s.project) parts.push(String(s.project).split(/[\\/]/).filter(Boolean).pop());
+      else if (s.cellview) parts.push(String(s.cellview));
+      return parts.join(" · ") || "live";
+    }
+
     function EdaDock() {
+      injectCssOnce();
       const [client, setClient] = useState(null);
-      const [targets, setTargets] = useState(null);
+      const [topo, setTopo] = useState({ focus: { mode: "auto", locked: false }, nodes: [], summary: { node_count: 0, install_count: 0, reachable_count: 0, live_session_count: 0 } });
       const [batch, setBatch] = useState(null);
       const [jobs, setJobs] = useState([]);
-      const [host, setHost] = useState("");
-      const [showConnect, setShowConnect] = useState(false);
+      const [popOpen, setPopOpen] = useState(false);
+      const [modalOpen, setModalOpen] = useState(false);
+      const [refreshing, setRefreshing] = useState(false);
+
+      // L2 Modal state
+      const [modalView, setModalView] = useState("nodes"); // "nodes" | "add"
+      const [selectedNodeId, setSelectedNodeId] = useState(null);
+      const [addKind, setAddKind] = useState("ssh");
+      const [addHost, setAddHost] = useState("");
+      const [addSshOpts, setAddSshOpts] = useState("");
+      const [addDisplay, setAddDisplay] = useState("");
+      const [addAdsPath, setAddAdsPath] = useState("");
+      const [addAnsysPath, setAddAnsysPath] = useState("");
       const [showAdv, setShowAdv] = useState(false);
+      const [probing, setProbing] = useState(false);
+      const [connecting, setConnecting] = useState(false);
       const [probeData, setProbeData] = useState(null);
-      const [probeKind, setProbeKind] = useState("ssh");
       const [selAds, setSelAds] = useState([]);
       const [selAnsys, setSelAnsys] = useState([]);
-      const [advAds, setAdvAds] = useState("");
-      const [advAnsys, setAdvAnsys] = useState("");
-      const [advPy, setAdvPy] = useState("");
-      const [advDisplay, setAdvDisplay] = useState("");
-      const [advSshOpts, setAdvSshOpts] = useState("");
-      const [busyPhase, setBusyPhase] = useState(null);
       const [errState, setErrState] = useState(null);
       const [copied, setCopied] = useState(false);
-      const copyTimer = useRef(null);
 
+      const dockRef = useRef(null);
+
+      // Discover runtime endpoint from same-origin /api/eda-bridge/info
       useEffect(() => {
-        ensureStyle();
-        let stopSse = null;
         let cancelled = false;
         (async () => {
-          try {
-            const resp = await fetch("/api/eda-bridge/info", { cache: "no-store" });
-            if (!resp.ok || cancelled) return;
-            const info = await resp.json();
-            if (!info?.api_url || !info?.token || cancelled) return;
-            const c = makeClient(info.api_url, info.token);
-            setClient(c);
-            const t = await c.fetchTargets().catch(() => ({ targets: [] }));
-            if (!cancelled) setTargets(t.targets || []);
-            stopSse = c.subscribeEvents((ev) => {
-              if (ev.event === "snapshot") {
-                setBatch(ev.data.batch ?? null);
-                setJobs(ev.data.jobs ?? []);
-              } else if (ev.event === "targets.updated") {
-                setTargets(ev.data.targets ?? []);
-              } else if (ev.event === "staging.updated" || ev.event === "staging.dispatched") {
-                setBatch(ev.data.batch ?? null);
-              } else {
-                void c.fetchJobs(8).then((r) => setJobs(r.jobs || [])).catch(() => {});
+          for (let i = 0; i < 15 && !cancelled; i++) {
+            try {
+              const r = await fetch("/api/eda-bridge/info", { cache: "no-store" });
+              if (r.ok) {
+                const info = await r.json();
+                if (info?.api_url && info?.token) {
+                  if (!cancelled) setClient(createBrowserClient(info.api_url, info.token));
+                  return;
+                }
               }
-            });
-          } catch {}
+            } catch {}
+            await new Promise((res) => setTimeout(res, 600));
+          }
         })();
-        return () => {
-          cancelled = true;
-          if (stopSse) stopSse();
-          if (copyTimer.current) clearTimeout(copyTimer.current);
-        };
+        return () => { cancelled = true; };
       }, []);
 
-      if (!client || targets === null) return null;
+      // Initial hydration + live SSE subscription
+      useEffect(() => {
+        if (!client) return undefined;
+        let active = true;
+        client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => {});
+        client.fetchStaging().then((b) => active && setBatch(b)).catch(() => {});
+        client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
+        const unsub = client.subscribe((ev, data) => {
+          if (!active) return;
+          if (ev === "snapshot") {
+            if (data.batch) setBatch(data.batch);
+            if (data.jobs) setJobs(data.jobs);
+            if (data.topology) setTopo(data.topology);
+          } else if (ev === "topology.updated") {
+            setTopo(data);
+          } else if (ev === "focus.updated") {
+            setTopo((prev) => ({ ...prev, focus: data.focus || prev.focus }));
+          } else if (ev === "targets.updated") {
+            client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => {});
+          } else if (ev === "staging.updated" || ev === "staging.dispatched") {
+            setBatch(data);
+          } else {
+            client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
+          }
+        });
+        return () => { active = false; unsub(); };
+      }, [client]);
 
-      const parseOpts = () => advSshOpts.trim() ? advSshOpts.trim().split(/\s+/) : [];
-
-      const handleError = (err, fallbackHost) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        const diag = err?.diagnostics || {
-          host: fallbackHost || host || "localhost",
-          stderr: msg,
-          agent_prompt: `请帮我排查并配置 EDA Bridge 连接：\n- 目标: ${fallbackHost || host || "localhost"}\n- 错误: ${msg}`,
+      // Close L1 popover on outside click / Escape
+      useEffect(() => {
+        if (!popOpen) return undefined;
+        const onDown = (e) => {
+          if (dockRef.current && !dockRef.current.contains(e.target)) setPopOpen(false);
         };
-        setErrState({ message: msg, code: err?.code || "error", diagnostics: diag });
-        if (err?.code === "no_eda_found" || err?.code === "no_local_eda") setShowAdv(true);
-      };
+        const onKey = (e) => { if (e.key === "Escape") setPopOpen(false); };
+        document.addEventListener("mousedown", onDown);
+        document.addEventListener("keydown", onKey);
+        return () => {
+          document.removeEventListener("mousedown", onDown);
+          document.removeEventListener("keydown", onKey);
+        };
+      }, [popOpen]);
 
-      const executeConnect = async (kind, overrides = {}) => {
-        setBusyPhase("deploy");
+      if (!client) return null;
+
+      const nodes = topo.nodes || [];
+      const focus = topo.focus || { mode: "auto", locked: false };
+      const sum = topo.summary || { node_count: nodes.length, install_count: 0, reachable_count: 0, live_session_count: 0 };
+      const allInstalls = nodes.flatMap((n) => (n.installs || []).map((inst) => ({ ...inst, node_id: n.node_id, node_kind: n.kind })));
+      const focusedInst = focus.mode === "focus" && focus.connection_id
+        ? allInstalls.find((i) => i.connection_id === focus.connection_id)
+        : null;
+      const otherCount = Math.max(0, allInstalls.length - (focusedInst ? 1 : 0));
+
+      const hasGroups = Boolean(batch && Array.isArray(batch.groups) && batch.groups.length > 0);
+      const activeJobs = (jobs || []).filter((j) => j.state === "running" || (j.mode === "live_patch" && !j.accepted && !j.rolled_back));
+
+      async function handleRefresh() {
+        setRefreshing(true);
+        try {
+          const fresh = await client.fetchTopology(true);
+          setTopo(fresh);
+        } finally {
+          setRefreshing(false);
+        }
+      }
+
+      async function handleSetFocus(payload) {
+        try {
+          const res = await client.setFocus(payload);
+          setTopo((prev) => ({ ...prev, focus: res.focus }));
+        } catch {}
+      }
+
+      function openModal(mode = "nodes", presetNode = null) {
+        setPopOpen(false);
+        setErrState(null);
+        setProbeData(null);
+        setCopied(false);
+        if (mode === "add" || nodes.length === 0) {
+          setModalView("add");
+          if (presetNode) {
+            setAddKind(presetNode.kind || "ssh");
+            setAddHost(presetNode.host || "");
+          }
+        } else {
+          setModalView("nodes");
+          setSelectedNodeId(presetNode?.node_id || selectedNodeId || nodes[0]?.node_id || null);
+        }
+        setModalOpen(true);
+      }
+
+      async function handleProbe(overrideKind = null, overrideHost = null) {
+        const k = overrideKind || addKind;
+        const h = (overrideHost !== null ? overrideHost : addHost).trim();
+        if (k === "ssh" && !h) return;
+        setProbing(true);
+        setErrState(null);
+        setProbeData(null);
+        try {
+          const sshOpts = addSshOpts.trim() ? addSshOpts.trim().split(/\s+/) : [];
+          const body = k === "local" ? { kind: "local" } : { kind: "ssh", host: h, ssh_options: sshOpts };
+          const res = await client.probeTarget(body);
+          const p = res.probe || {};
+          setProbeData(p);
+          setSelAds((p.ads || []).slice(0, 1).map((x) => x.root));
+          setSelAnsys((p.ansysem || []).slice(0, 1).map((x) => x.root));
+        } catch (err) {
+          setErrState({ code: err.code || "probe_failed", message: err.message, diagnostics: err.diagnostics });
+        } finally {
+          setProbing(false);
+        }
+      }
+
+      async function handleConnect() {
+        setConnecting(true);
         setErrState(null);
         try {
-          const adsList = overrides.ads_roots ?? [
-            ...selAds,
-            ...(advAds.trim() ? [advAds.trim()] : []),
-          ];
-          const ansysList = overrides.ansysem_roots ?? [
-            ...selAnsys,
-            ...(advAnsys.trim() ? [advAnsys.trim()] : []),
-          ];
-          const payload = kind === "local"
-            ? { kind: "local", ads_roots: adsList, ansysem_roots: ansysList }
+          const sshOpts = addSshOpts.trim() ? addSshOpts.trim().split(/\s+/) : [];
+          const adsRoots = [...selAds, ...(addAdsPath.trim() ? [addAdsPath.trim()] : [])];
+          const ansysRoots = [...selAnsys, ...(addAnsysPath.trim() ? [addAnsysPath.trim()] : [])];
+          const body = addKind === "local"
+            ? { kind: "local", ads_roots: adsRoots, ansysem_roots: ansysRoots, verify: true }
             : {
-                kind: "ssh",
-                host: host.trim(),
-                ssh_options: parseOpts(),
-                ads_roots: adsList,
-                ansysem_roots: ansysList,
-                remote_python: advPy.trim() || undefined,
-                display: advDisplay.trim() || undefined,
+                kind: "ssh", host: addHost.trim(), ssh_options: sshOpts,
+                ads_roots: adsRoots, ansysem_roots: ansysRoots,
+                display: addDisplay.trim() || undefined, verify: true,
               };
-          await client.connectTarget(payload);
-          const t = await client.fetchTargets().catch(() => ({ targets: [] }));
-          setTargets(t.targets || []);
+          await client.connectTarget(body);
+          const fresh = await client.fetchTopology(false);
+          setTopo(fresh);
           setProbeData(null);
-          setShowConnect(false);
-          setShowAdv(false);
+          setAddAdsPath("");
+          setAddAnsysPath("");
+          setModalView("nodes");
+          const targetNid = addKind === "local" ? "local" : fresh.nodes?.[fresh.nodes.length - 1]?.node_id;
+          if (targetNid) setSelectedNodeId(targetNid);
         } catch (err) {
-          handleError(err, kind === "local" ? "localhost" : host.trim());
+          setErrState({ code: err.code || "connect_failed", message: err.message, diagnostics: err.diagnostics });
         } finally {
-          setBusyPhase(null);
+          setConnecting(false);
         }
-      };
+      }
 
-      const handleSshSubmit = async () => {
-        const targetHost = host.trim();
-        if (!targetHost || busyPhase) return;
-        if (advAds.trim() || advAnsys.trim()) {
-          await executeConnect("ssh");
-          return;
+      async function copyDiagnostics() {
+        const txt = errState?.diagnostics?.agent_prompt || `EDA Bridge connection failed: ${errState?.message || "unknown"}`;
+        try { await navigator.clipboard.writeText(txt); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch {}
+      }
+
+      // Compute L0 pill text
+      let pillLabel = "Connect EDA";
+      let pillSub = "";
+      let dotClass = "eda-dot eda-dot-off";
+      if (allInstalls.length > 0) {
+        if (focusedInst) {
+          dotClass = focus.locked ? "eda-dot eda-dot-warn" : (focusedInst.reachable === false ? "eda-dot eda-dot-err" : "eda-dot");
+          const edaShort = String(focusedInst.eda || "").toUpperCase();
+          const verShort = String(focusedInst.version || focusedInst.label || "").replace(/^ADS\s+/i, "").replace(/^AEDT\s+/i, "");
+          pillLabel = `${edaShort} ${verShort}`.trim();
+          pillSub = `${focusedInst.node_id}${otherCount > 0 ? ` +${otherCount}` : ""}`;
+        } else {
+          dotClass = "eda-dot";
+          pillLabel = "EDA Auto";
+          pillSub = `${nodes.length} ${nodes.length === 1 ? "node" : "nodes"} · ${allInstalls.length}`;
         }
-        setBusyPhase("probe");
-        setErrState(null);
-        try {
-          const res = await client.probeTarget({ kind: "ssh", host: targetHost, ssh_options: parseOpts() });
-          const p = res.probe || {};
-          const ads = p.ads || [];
-          const ansys = p.ansysem || [];
-          const totalFound = ads.length + ansys.length;
-          if (totalFound === 0) {
-            setProbeData(p);
-            setShowAdv(true);
-            handleError(
-              Object.assign(new Error(`No ADS/AEDT found on ${targetHost}`), {
-                code: "no_eda_found",
-                diagnostics: {
-                  host: targetHost,
-                  probed: p,
-                  agent_prompt: `请帮我配置 ${targetHost} 的 EDA Bridge：SSH 已连通 (Python ${p.python_version || "?"})，但默认路径未找到 ADS/AEDT，请帮我查找真实安装路径并配置。`,
-                },
-              }),
-              targetHost,
-            );
-            return;
-          }
-          // Multi-version picker when >1 ADS or >1 AEDT exists so user chooses explicitly!
-          if (ads.length > 1 || ansys.length > 1) {
-            setProbeKind("ssh");
-            setProbeData(p);
-            setSelAds(ads.length ? [ads[0].root] : []);
-            setSelAnsys(ansys.length ? [ansys[0].root] : []);
-            if (!advDisplay && p.displays && p.displays.length === 1) setAdvDisplay(p.displays[0]);
-            return;
-          }
-          await executeConnect("ssh", {
-            ads_roots: ads.map((a) => a.root),
-            ansysem_roots: ansys.map((a) => a.root),
-          });
-        } catch (err) {
-          handleError(err, targetHost);
-        } finally {
-          setBusyPhase(null);
-        }
-      };
+      }
 
-      const handleLocalSubmit = async () => {
-        if (busyPhase) return;
-        if (advAds.trim() || advAnsys.trim()) {
-          await executeConnect("local");
-          return;
-        }
-        setBusyPhase("probe");
-        setErrState(null);
-        try {
-          const res = await client.probeTarget({ kind: "local" });
-          const p = res.probe || {};
-          const ads = p.ads || [];
-          const ansys = p.ansysem || [];
-          if (ads.length + ansys.length === 0) {
-            await executeConnect("local");
-            return;
-          }
-          if (ads.length > 1 || ansys.length > 1) {
-            setProbeKind("local");
-            setProbeData({ ...p, hostname: "localhost" });
-            setSelAds(ads.length ? [ads[0].root] : []);
-            setSelAnsys(ansys.length ? [ansys[0].root] : []);
-            return;
-          }
-          await executeConnect("local", {
-            ads_roots: ads.map((a) => a.root),
-            ansysem_roots: ansys.map((a) => a.root),
-          });
-        } catch (err) {
-          handleError(err, "localhost");
-        } finally {
-          setBusyPhase(null);
-        }
-      };
-
-      const copyDiagnosticsForAgent = async () => {
-        const prompt = errState?.diagnostics?.agent_prompt || errState?.message || "";
-        if (!prompt) return;
-        await copyToClipboard(prompt);
-        setCopied(true);
-        if (copyTimer.current) clearTimeout(copyTimer.current);
-        copyTimer.current = setTimeout(() => setCopied(false), 2000);
-      };
-
-      const togglePick = (list, setter, root) => {
-        setter(list.includes(root) ? list.filter((x) => x !== root) : [...list, root]);
-      };
-
-      const activeJobs = jobs.filter(
-        (j) => j.state === "running" || (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back),
-      );
-      const hasGroups = Boolean(batch && batch.groups && batch.groups.length > 0);
-      const showComposerStrip = targets.length === 0 || showConnect;
+      const activeNodeObj = nodes.find((n) => n.node_id === selectedNodeId) || nodes[0] || null;
+      const toggleItem = (list, setList, val) => setList(list.includes(val) ? list.filter((x) => x !== val) : [...list, val]);
 
       return React.createElement(
         "div",
-        { className: "eda-dock", "data-eda-dock": "vnext" },
-        // 1. Connected whisper-quiet status bar
-        targets.length > 0 && React.createElement(
+        { ref: dockRef, className: "eda-dock", "data-eda-dock": "v2" },
+
+        // L1: Floating Topology & Focus Popover
+        popOpen && React.createElement(
           "div",
-          { className: "eda-strip eda-connected-strip", "data-eda-state": "connected" },
-          React.createElement("span", { className: "eda-mark", title: "EDA Bridge" }, React.createElement(Svg, { d: ICONS.chip })),
-          ...targets.map((t) => {
-            const meta = shortTargetLabel(t);
-            return React.createElement(
-              "span",
-              { key: t.connection_id, className: "eda-chip", title: `${meta.id} (${meta.host})` },
-              React.createElement("span", { className: "eda-dot" }),
-              React.createElement("span", null, meta.eda),
-              React.createElement("span", { className: "eda-tag eda-trunc" }, meta.host),
+          { className: "eda-pop", role: "dialog", "aria-label": "EDA Topology & Focus", "data-eda-popover": "topology" },
+          React.createElement(
+            "div",
+            { className: "eda-pop-hd" },
+            React.createElement(
+              "div",
+              { style: { display: "flex", alignItems: "center", gap: 4 } },
               React.createElement(
                 "button",
                 {
                   type: "button",
-                  className: "eda-chip-x",
-                  title: `Remove ${meta.id}`,
-                  "aria-label": `Remove ${meta.id}`,
-                  onClick: () => void client.removeTarget(t.connection_id),
+                  className: `eda-btn${focus.mode !== "focus" ? " eda-btn-active" : ""}`,
+                  onClick: () => void handleSetFocus({ mode: "auto" }),
+                  title: "Agent sees all nodes and chooses autonomously",
                 },
-                React.createElement(Svg, { d: ICONS.x, size: 11 }),
+                React.createElement(Svg, { d: ICONS.spark, size: 12 }),
+                React.createElement("span", null, "Auto"),
               ),
-            );
-          }),
-          React.createElement("span", { className: "eda-spacer" }),
+              focus.mode === "focus" && focus.connection_id && React.createElement(
+                "button",
+                {
+                  type: "button",
+                  className: `eda-btn${focus.locked ? " eda-btn-active" : ""}`,
+                  onClick: () => void handleSetFocus({ mode: "focus", connection_id: focus.connection_id, workspace: focus.workspace, locked: !focus.locked }),
+                  title: focus.locked ? "Locked: mutating eda.run restricted to this target" : "Soft default: click to lock mutations to this target",
+                },
+                React.createElement(Svg, { d: focus.locked ? ICONS.lock : ICONS.unlock, size: 12 }),
+                React.createElement("span", null, focus.locked ? "Locked" : "Soft"),
+              ),
+            ),
+            React.createElement(
+              "button",
+              { type: "button", className: "eda-btn eda-btn-icon", onClick: () => void handleRefresh(), disabled: refreshing, title: "Probe live sessions" },
+              React.createElement(Svg, { d: ICONS.refresh, size: 13 }),
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "eda-pop-body" },
+            nodes.length === 0
+              ? React.createElement("div", { style: { padding: "14px 8px", textAlign: "center", color: "var(--eda-fg-3)" } }, "No EDA machines configured yet.")
+              : nodes.map((node) => React.createElement(
+                  "div",
+                  { key: node.node_id, className: "eda-node-grp" },
+                  React.createElement(
+                    "div",
+                    { className: "eda-node-hd" },
+                    React.createElement("span", null, node.kind === "local" ? "LOCAL" : `${node.node_id} · SSH`),
+                    node.host && node.host.toLowerCase() !== String(node.node_id || "").toLowerCase() && React.createElement("span", { className: "eda-muted" }, node.host),
+                  ),
+                  ...(node.installs || []).map((inst) => {
+                    const isFocused = focus.mode === "focus" && focus.connection_id === inst.connection_id;
+                    const sess = shortSessionLabel(inst);
+                    const instDot = inst.reachable === false ? "eda-dot eda-dot-err" : inst.reachable === true ? "eda-dot" : "eda-dot eda-dot-off";
+                    return React.createElement(
+                      "button",
+                      {
+                        key: inst.connection_id,
+                        type: "button",
+                        className: `eda-inst-row${isFocused ? " sel" : ""}`,
+                        onClick: () => void handleSetFocus(isFocused ? { mode: "auto" } : { mode: "focus", connection_id: inst.connection_id, locked: false }),
+                      },
+                      React.createElement(
+                        "span",
+                        { style: { display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 } },
+                        React.createElement("span", { className: instDot }),
+                        React.createElement("strong", { className: "eda-trunc" }, formatInstallTitle(inst)),
+                      ),
+                      React.createElement(
+                        "span",
+                        { style: { display: "inline-flex", alignItems: "center", gap: 6, flex: "none" } },
+                        sess && React.createElement("span", { className: "eda-muted" }, sess),
+                        isFocused && React.createElement(Svg, { d: ICONS.check, size: 13 }),
+                      ),
+                    );
+                  }),
+                )),
+          ),
+          React.createElement(
+            "div",
+            { className: "eda-pop-ft" },
+            React.createElement(
+              "button",
+              { type: "button", className: "eda-btn", onClick: () => openModal("add") },
+              React.createElement(Svg, { d: ICONS.plus, size: 12 }),
+              React.createElement("span", null, "Add machine"),
+            ),
+            React.createElement(
+              "button",
+              { type: "button", className: "eda-btn", onClick: () => openModal("nodes") },
+              React.createElement(Svg, { d: ICONS.gear, size: 12 }),
+              React.createElement("span", null, "Manage…"),
+            ),
+          ),
+        ),
+
+        // L0: Whisper-quiet single-capsule composer strip
+        React.createElement(
+          "div",
+          { className: "eda-l0" },
           React.createElement(
             "button",
             {
               type: "button",
-              className: `eda-btn eda-btn-icon${showConnect ? " eda-btn-active" : ""}`,
-              title: "Add target",
-              "aria-label": "Add target",
-              onClick: () => { setShowConnect((v) => !v); setProbeData(null); },
+              className: `eda-pill${focus.locked ? " eda-pill-locked" : ""}`,
+              "aria-expanded": popOpen,
+              "data-eda-pill": "status",
+              onClick: () => {
+                if (allInstalls.length === 0) openModal("add");
+                else setPopOpen((v) => !v);
+              },
             },
-            React.createElement(Svg, { d: showConnect ? ICONS.x : ICONS.plus, size: 14 }),
-          ),
-        ),
-
-        // 2. Single-row icon-first connect strip (empty state or + expanded)
-        showComposerStrip && React.createElement(
-          "div",
-          { className: "eda-strip", "data-eda-state": busyPhase ? "busy" : "connect" },
-          React.createElement(
-            "span",
-            { className: "eda-mark", title: "EDA Bridge" },
-            busyPhase ? React.createElement("span", { className: "eda-dot eda-dot-busy" }) : React.createElement(Svg, { d: ICONS.chip }),
+            React.createElement(Svg, { d: ICONS.chip, size: 13 }),
+            React.createElement("span", { className: dotClass }),
+            focus.locked && React.createElement(Svg, { d: ICONS.lock, size: 11 }),
+            React.createElement("span", { className: "eda-trunc" }, pillLabel),
+            pillSub && React.createElement("span", { className: "eda-muted eda-hide-sm" }, pillSub),
+            React.createElement(Svg, { d: ICONS.chevDown, size: 12 }),
           ),
           React.createElement(
             "button",
             {
               type: "button",
-              className: "eda-btn",
-              disabled: Boolean(busyPhase),
-              title: "Connect local ADS / AEDT",
-              onClick: () => void handleLocalSubmit(),
+              className: "eda-btn eda-btn-icon",
+              title: "EDA Environment Center",
+              "aria-label": "Manage EDA environments",
+              "data-eda-manage": "open",
+              onClick: () => openModal(nodes.length > 0 ? "nodes" : "add"),
             },
-            React.createElement(Svg, { d: ICONS.laptop }),
-            React.createElement("span", { className: "eda-hide-sm" }, "Local"),
-          ),
-          React.createElement("span", { className: "eda-div" }),
-          React.createElement(
-            "div",
-            { className: "eda-input-wrap" },
-            React.createElement(Svg, { d: ICONS.server, size: 13 }),
-            React.createElement("input", {
-              className: "eda-input",
-              value: host,
-              disabled: Boolean(busyPhase),
-              placeholder: "user@eda-server",
-              "aria-label": "SSH host",
-              onChange: (e) => setHost(e.target.value),
-              onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); void handleSshSubmit(); } },
-            }),
-            React.createElement(
-              "button",
-              {
-                type: "button",
-                className: "eda-btn eda-btn-primary",
-                style: { height: 20, padding: "0 7px", borderRadius: 5 },
-                disabled: Boolean(busyPhase) || !host.trim(),
-                title: busyPhase === "probe" ? "Probing…" : busyPhase === "deploy" ? "Deploying…" : "Probe & Connect",
-                "aria-label": "Connect SSH host",
-                onClick: () => void handleSshSubmit(),
-              },
-              busyPhase
-                ? React.createElement("span", { className: "eda-tag", style: { color: "#fff" } }, busyPhase === "probe" ? "…" : "↗")
-                : React.createElement(Svg, { d: ICONS.arrow, size: 13 }),
-            ),
-          ),
-          React.createElement(
-            "button",
-            {
-              type: "button",
-              className: `eda-btn eda-btn-icon${showAdv ? " eda-btn-active" : ""}`,
-              title: "Advanced paths & SSH options",
-              "aria-label": "Advanced settings",
-              onClick: () => setShowAdv((v) => !v),
-            },
-            React.createElement(Svg, { d: ICONS.sliders, size: 14 }),
+            React.createElement(Svg, { d: ICONS.gear, size: 14 }),
           ),
         ),
 
-        // 3. Multi-version inline picker (shown when probe finds >1 ADS or >1 AEDT)
-        probeData && ((probeData.ads?.length || 0) + (probeData.ansysem?.length || 0) > 0) && React.createElement(
-          "div",
-          { className: "eda-drawer", "data-eda-picker": "multi" },
-          React.createElement(
-            "div",
-            { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
-            React.createElement(Svg, { d: ICONS.server, size: 13 }),
-            React.createElement("span", { style: { fontWeight: 600 } }, probeData.hostname || host),
-            React.createElement("span", { className: "eda-tag" }, `Py ${probeData.python_version || ""}`),
-            ...(probeData.displays || []).slice(0, 3).map((d) => React.createElement(
-              "button",
-              {
-                key: d,
-                type: "button",
-                className: `eda-chip eda-chip-toggle${advDisplay === d ? " eda-chip-selected" : ""}`,
-                title: `X11 DISPLAY ${d}`,
-                onClick: () => setAdvDisplay(advDisplay === d ? "" : d),
-              },
-              React.createElement("span", { className: "eda-tag" }, d),
-            )),
-            React.createElement(
-              "span",
-              { className: "eda-picker-actions" },
-              React.createElement(
-                "button",
-                {
-                  type: "button",
-                  className: "eda-btn eda-btn-primary",
-                  disabled: Boolean(busyPhase) || (selAds.length === 0 && selAnsys.length === 0 && !advAds.trim() && !advAnsys.trim()),
-                  onClick: () => void executeConnect(probeKind),
-                },
-                React.createElement(Svg, { d: ICONS.check, size: 13 }),
-                React.createElement("span", null, busyPhase === "deploy" ? "…" : `${selAds.length + selAnsys.length}`),
-              ),
-              React.createElement(
-                "button",
-                { type: "button", className: "eda-btn eda-btn-icon", onClick: () => setProbeData(null), "aria-label": "Dismiss picker" },
-                React.createElement(Svg, { d: ICONS.x, size: 13 }),
-              ),
-            ),
-          ),
-          React.createElement(
-            "div",
-            { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
-            ...(probeData.ads || []).map((a) => {
-              const on = selAds.includes(a.root);
-              return React.createElement(
-                "button",
-                {
-                  key: a.root,
-                  type: "button",
-                  className: `eda-chip eda-chip-toggle${on ? " eda-chip-selected" : ""}`,
-                  title: a.root,
-                  onClick: () => togglePick(selAds, setSelAds, a.root),
-                },
-                on ? React.createElement(Svg, { d: ICONS.check, size: 11 }) : React.createElement("span", { style: { width: 11 } }),
-                React.createElement("span", null, a.name),
-              );
-            }),
-            ...(probeData.ansysem || []).map((a) => {
-              const on = selAnsys.includes(a.root);
-              return React.createElement(
-                "button",
-                {
-                  key: a.root,
-                  type: "button",
-                  className: `eda-chip eda-chip-toggle${on ? " eda-chip-selected" : ""}`,
-                  title: a.root,
-                  onClick: () => togglePick(selAnsys, setSelAnsys, a.root),
-                },
-                on ? React.createElement(Svg, { d: ICONS.check, size: 11 }) : React.createElement("span", { style: { width: 11 } }),
-                React.createElement("span", null, a.name || a.env_var),
-              );
-            }),
-          ),
-        ),
-
-        // 4. Advanced manual override drawer (HPEESOF_DIR / ANSYSEM_ROOT / Python / SSH opts)
-        showAdv && React.createElement(
-          "div",
-          { className: "eda-drawer", "data-eda-drawer": "advanced" },
-          React.createElement(
-            "div",
-            { className: "eda-grid" },
-            React.createElement(
-              "label",
-              { className: "eda-field" },
-              React.createElement("span", { className: "eda-field-label" }, "ADS (HPEESOF_DIR)"),
-              React.createElement("div", { className: "eda-input-wrap" }, React.createElement("input", { className: "eda-input", value: advAds, onChange: (e) => setAdvAds(e.target.value), placeholder: "/opt/keysight/ADS2026" })),
-            ),
-            React.createElement(
-              "label",
-              { className: "eda-field" },
-              React.createElement("span", { className: "eda-field-label" }, "AEDT (ANSYSEM_ROOT)"),
-              React.createElement("div", { className: "eda-input-wrap" }, React.createElement("input", { className: "eda-input", value: advAnsys, onChange: (e) => setAdvAnsys(e.target.value), placeholder: "/opt/AnsysEM/v261/AnsysEM" })),
-            ),
-            React.createElement(
-              "label",
-              { className: "eda-field" },
-              React.createElement("span", { className: "eda-field-label" }, "Python ≥3.10"),
-              React.createElement("div", { className: "eda-input-wrap" }, React.createElement("input", { className: "eda-input", value: advPy, onChange: (e) => setAdvPy(e.target.value), placeholder: "/usr/bin/python3.11" })),
-            ),
-            React.createElement(
-              "label",
-              { className: "eda-field" },
-              React.createElement("span", { className: "eda-field-label" }, "SSH Options / DISPLAY"),
-              React.createElement(
-                "div",
-                { style: { display: "flex", gap: 4 } },
-                React.createElement("div", { className: "eda-input-wrap", style: { flex: 2 } }, React.createElement("input", { className: "eda-input", value: advSshOpts, onChange: (e) => setAdvSshOpts(e.target.value), placeholder: "-p 22 -J jump" })),
-                React.createElement("div", { className: "eda-input-wrap", style: { flex: 1, minWidth: 54 } }, React.createElement("input", { className: "eda-input", value: advDisplay, onChange: (e) => setAdvDisplay(e.target.value), placeholder: ":4" })),
-              ),
-            ),
-          ),
-        ),
-
-        // 5. Failure strip with 1-click Copy-to-Agent diagnostic handoff
-        errState && React.createElement(
-          "div",
-          { className: "eda-err-strip", role: "alert", "data-eda-error": errState.code },
-          React.createElement(
-            "span",
-            { style: { display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 } },
-            React.createElement(Svg, { d: ICONS.alert, size: 14 }),
-            React.createElement("span", { className: "eda-trunc", style: { maxWidth: 280 }, title: errState.diagnostics?.stderr || errState.message }, errState.message),
-          ),
-          React.createElement(
-            "span",
-            { style: { display: "inline-flex", alignItems: "center", gap: 4 } },
-            React.createElement(
-              "button",
-              {
-                type: "button",
-                className: "eda-btn",
-                style: { color: "inherit", borderColor: "currentColor", height: 22, padding: "0 7px", fontSize: 11 },
-                title: "Copy full diagnostics prompt for Agent",
-                onClick: () => void copyDiagnosticsForAgent(),
-              },
-              React.createElement(Svg, { d: copied ? ICONS.check : ICONS.copy, size: 12 }),
-              React.createElement("span", null, copied ? "Copied" : "Agent"),
-            ),
-            React.createElement(
-              "button",
-              { type: "button", className: "eda-btn eda-btn-icon", style: { color: "inherit", height: 22, width: 22 }, onClick: () => setShowAdv(true), title: "Manual paths" },
-              React.createElement(Svg, { d: ICONS.sliders, size: 12 }),
-            ),
-            React.createElement(
-              "button",
-              { type: "button", className: "eda-btn eda-btn-icon", style: { color: "inherit", height: 22, width: 22 }, onClick: () => setErrState(null), "aria-label": "Dismiss error" },
-              React.createElement(Svg, { d: ICONS.x, size: 12 }),
-            ),
-          ),
-        ),
-
-        // 6. Multi-group StagingBar (when ADS popover pushes A/B groups)
+        // Transient Bar 1: Multi-group StagingBar (only when ADS Ctrl+Shift+A staged items exist)
         hasGroups && React.createElement(
           "div",
           { className: "eda-strip", "data-eda-staging": "active" },
@@ -864,7 +743,7 @@ window.__ModuleLoader__.load({
           React.createElement("span", { className: "eda-spacer" }),
           React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-primary", onClick: () => void client.dispatchBatch(), title: "Dispatch batch to Agent" },
+            { type: "button", className: "eda-btn eda-btn-pri", onClick: () => void client.dispatchBatch(), title: "Send staged batch to Agent" },
             React.createElement(Svg, { d: ICONS.send, size: 12 }),
             React.createElement("span", { className: "eda-hide-sm" }, "Send"),
           ),
@@ -875,7 +754,7 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        // 7. Live Patch / Solve action bar
+        // Transient Bar 2: Active Live Patch / Solve action bar
         ...activeJobs.slice(0, 2).map((job) => React.createElement(
           "div",
           { key: job.job_id, className: "eda-strip", "data-eda-job": job.state },
@@ -890,17 +769,314 @@ window.__ModuleLoader__.load({
           ),
           job.mode === "live_patch" && job.state === "passed" && React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-primary", onClick: () => void client.jobAction(job.job_id, "accept"), title: "Accept live patch (does not auto-save)" },
+            { type: "button", className: "eda-btn eda-btn-pri", onClick: () => void client.jobAction(job.job_id, "accept") },
             React.createElement(Svg, { d: ICONS.check, size: 12 }),
             React.createElement("span", { className: "eda-hide-sm" }, "Accept"),
           ),
           job.mode === "live_patch" && job.rollback_ready && React.createElement(
             "button",
-            { type: "button", className: "eda-btn", onClick: () => void client.jobAction(job.job_id, "rollback"), title: `Rollback (${job.rollback_mode})` },
+            { type: "button", className: "eda-btn eda-btn-out", onClick: () => void client.jobAction(job.job_id, "rollback") },
             React.createElement(Svg, { d: ICONS.undo, size: 12 }),
             React.createElement("span", { className: "eda-hide-sm" }, "Revert"),
           ),
         )),
+
+        // L2: Dedicated Environment Center Modal (completely decoupled from composer)
+        modalOpen && React.createElement(
+          "div",
+          {
+            className: "eda-backdrop",
+            "data-eda-modal": "center",
+            onMouseDown: (e) => { if (e.target === e.currentTarget) setModalOpen(false); },
+          },
+          React.createElement(
+            "div",
+            { className: "eda-modal", role: "dialog", "aria-modal": "true", "aria-label": "EDA Environment Center" },
+            React.createElement(
+              "div",
+              { className: "eda-modal-hd" },
+              React.createElement(
+                "div",
+                { style: { display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13.5 } },
+                React.createElement(Svg, { d: ICONS.chip, size: 16 }),
+                React.createElement("span", null, "EDA Environment Center"),
+                React.createElement("span", { className: "eda-muted" }, `${nodes.length} nodes · ${allInstalls.length} installs`),
+              ),
+              React.createElement(
+                "div",
+                { style: { display: "flex", alignItems: "center", gap: 4 } },
+                React.createElement(
+                  "a",
+                  { href: client.uiUrl, target: "_blank", rel: "noreferrer", className: "eda-btn", title: "Open standalone Web UI" },
+                  React.createElement(Svg, { d: ICONS.ext, size: 12 }),
+                  React.createElement("span", { className: "eda-hide-sm" }, "Web UI"),
+                ),
+                React.createElement(
+                  "button",
+                  { type: "button", className: "eda-btn eda-btn-icon", onClick: () => setModalOpen(false), "aria-label": "Close" },
+                  React.createElement(Svg, { d: ICONS.x, size: 14 }),
+                ),
+              ),
+            ),
+            React.createElement(
+              "div",
+              { className: "eda-modal-bd" },
+              // Left sidebar: Nodes list + Add button
+              React.createElement(
+                "div",
+                { className: "eda-modal-nav" },
+                React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    className: `eda-btn eda-btn-pri`,
+                    style: { width: "100%", marginBottom: 6 },
+                    onClick: () => { setModalView("add"); setProbeData(null); setErrState(null); },
+                  },
+                  React.createElement(Svg, { d: ICONS.plus, size: 13 }),
+                  React.createElement("span", null, "Add Machine"),
+                ),
+                ...nodes.map((n) => React.createElement(
+                  "button",
+                  {
+                    key: n.node_id,
+                    type: "button",
+                    className: `eda-nav-btn${modalView === "nodes" && activeNodeObj?.node_id === n.node_id ? " on" : ""}`,
+                    onClick: () => { setModalView("nodes"); setSelectedNodeId(n.node_id); setErrState(null); },
+                  },
+                  React.createElement(
+                    "span",
+                    { style: { display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 } },
+                    React.createElement("span", { className: `eda-dot${n.reachable ? "" : " eda-dot-off"}` }),
+                    React.createElement("span", { className: "eda-trunc" }, n.node_id),
+                  ),
+                  React.createElement("span", { className: "eda-muted" }, String((n.installs || []).length)),
+                )),
+              ),
+
+              // Right content: Add Machine OR Inspect Node
+              React.createElement(
+                "div",
+                { className: "eda-modal-main" },
+                modalView === "add"
+                  ? React.createElement(
+                      React.Fragment,
+                      null,
+                      React.createElement(
+                        "div",
+                        { className: "eda-seg" },
+                        React.createElement("button", { type: "button", className: addKind === "ssh" ? "on" : "", onClick: () => { setAddKind("ssh"); setProbeData(null); setErrState(null); } }, "SSH Remote"),
+                        React.createElement("button", { type: "button", className: addKind === "local" ? "on" : "", onClick: () => { setAddKind("local"); setProbeData(null); setErrState(null); } }, "Local Machine"),
+                      ),
+                      addKind === "ssh"
+                        ? React.createElement(
+                            "div",
+                            { className: "eda-inp-row" },
+                            React.createElement("input", {
+                              className: "eda-inp",
+                              value: addHost,
+                              onChange: (e) => setAddHost(e.target.value),
+                              onKeyDown: (e) => { if (e.key === "Enter") void handleProbe(); },
+                              placeholder: "user@eda-server or SSH host alias",
+                            }),
+                            React.createElement(
+                              "button",
+                              { type: "button", className: "eda-btn eda-btn-pri", disabled: probing || !addHost.trim(), onClick: () => void handleProbe() },
+                              React.createElement("span", null, probing ? "Probing…" : "Probe"),
+                              !probing && React.createElement(Svg, { d: ICONS.arrow, size: 12 }),
+                            ),
+                          )
+                        : React.createElement(
+                            "div",
+                            { className: "eda-inp-row" },
+                            React.createElement("span", { className: "eda-muted", style: { flex: 1 } }, "Discover locally installed Keysight ADS & Ansys AEDT"),
+                            React.createElement(
+                              "button",
+                              { type: "button", className: "eda-btn eda-btn-pri", disabled: probing, onClick: () => void handleProbe("local", "") },
+                              React.createElement("span", null, probing ? "Scanning…" : "Scan Local"),
+                            ),
+                          ),
+                      React.createElement(
+                        "div",
+                        null,
+                        React.createElement(
+                          "button",
+                          { type: "button", className: "eda-btn", onClick: () => setShowAdv((v) => !v) },
+                          React.createElement(Svg, { d: ICONS.sliders, size: 12 }),
+                          React.createElement("span", null, showAdv ? "Hide Advanced" : "Advanced (SSH options / Display / Manual paths)"),
+                        ),
+                      ),
+                      showAdv && React.createElement(
+                        "div",
+                        { style: { display: "flex", flexDirection: "column", gap: 6, padding: 10, borderRadius: 9, background: "var(--eda-bg)" } },
+                        addKind === "ssh" && React.createElement(
+                          "div",
+                          { className: "eda-inp-row" },
+                          React.createElement("input", { className: "eda-inp", value: addSshOpts, onChange: (e) => setAddSshOpts(e.target.value), placeholder: "SSH options e.g. -p 22 -J jump" }),
+                          React.createElement("input", { className: "eda-inp", style: { maxWidth: 96 }, value: addDisplay, onChange: (e) => setAddDisplay(e.target.value), placeholder: ":3" }),
+                        ),
+                        React.createElement("input", { className: "eda-inp", value: addAdsPath, onChange: (e) => setAddAdsPath(e.target.value), placeholder: "Manual ADS root (HPEESOF_DIR)" }),
+                        React.createElement("input", { className: "eda-inp", value: addAnsysPath, onChange: (e) => setAddAnsysPath(e.target.value), placeholder: "Manual AEDT root (v261/AnsysEM)" }),
+                      ),
+                      probeData && React.createElement(
+                        "div",
+                        { style: { display: "flex", flexDirection: "column", gap: 6 } },
+                        React.createElement("div", { style: { fontWeight: 600 } }, "Detected EDA Versions (multi-select supported)"),
+                        ...(probeData.ads || []).map((a) => {
+                          const on = selAds.includes(a.root);
+                          return React.createElement(
+                            "button",
+                            { key: a.root, type: "button", className: `eda-card${on ? " sel" : ""}`, style: { width: "100%", cursor: "pointer", textAlign: "left" }, onClick: () => toggleItem(selAds, setSelAds, a.root) },
+                            React.createElement("span", null, React.createElement("strong", null, `${on ? "✓" : "○"} ADS · `), a.name),
+                            React.createElement("span", { className: "eda-muted eda-trunc", style: { maxWidth: 230 } }, a.root),
+                          );
+                        }),
+                        ...(probeData.ansysem || []).map((a) => {
+                          const on = selAnsys.includes(a.root);
+                          return React.createElement(
+                            "button",
+                            { key: a.root, type: "button", className: `eda-card${on ? " sel" : ""}`, style: { width: "100%", cursor: "pointer", textAlign: "left" }, onClick: () => toggleItem(selAnsys, setSelAnsys, a.root) },
+                            React.createElement("span", null, React.createElement("strong", null, `${on ? "✓" : "○"} AEDT · `), a.name),
+                            React.createElement("span", { className: "eda-muted eda-trunc", style: { maxWidth: 230 } }, a.root),
+                          );
+                        }),
+                        React.createElement(
+                          "div",
+                          { style: { display: "flex", justifyContent: "flex-end", marginTop: 4 } },
+                          React.createElement(
+                            "button",
+                            { type: "button", className: "eda-btn eda-btn-pri", disabled: connecting || (selAds.length + selAnsys.length + (addAdsPath.trim() ? 1 : 0) + (addAnsysPath.trim() ? 1 : 0) === 0), onClick: () => void handleConnect() },
+                            React.createElement(Svg, { d: ICONS.check, size: 12 }),
+                            React.createElement("span", null, connecting ? "Connecting…" : `Connect (${selAds.length + selAnsys.length + (addAdsPath.trim() ? 1 : 0) + (addAnsysPath.trim() ? 1 : 0)})`),
+                          ),
+                        ),
+                      ),
+                      !probeData && showAdv && (addAdsPath.trim() || addAnsysPath.trim()) && React.createElement(
+                        "div",
+                        { style: { display: "flex", justifyContent: "flex-end" } },
+                        React.createElement(
+                          "button",
+                          { type: "button", className: "eda-btn eda-btn-pri", disabled: connecting, onClick: () => void handleConnect() },
+                          React.createElement("span", null, connecting ? "Connecting…" : "Connect Manual Path"),
+                        ),
+                      ),
+                      errState && React.createElement(
+                        "div",
+                        { className: "eda-err-strip", role: "alert" },
+                        React.createElement(
+                          "span",
+                          { style: { display: "inline-flex", alignItems: "center", gap: 6 } },
+                          React.createElement(Svg, { d: ICONS.alert, size: 14 }),
+                          React.createElement("span", null, errState.message),
+                        ),
+                        React.createElement(
+                          "button",
+                          { type: "button", className: "eda-btn eda-btn-out", onClick: () => void copyDiagnostics() },
+                          React.createElement(Svg, { d: copied ? ICONS.check : ICONS.copy, size: 12 }),
+                          React.createElement("span", null, copied ? "Copied" : "Copy for Agent"),
+                        ),
+                      ),
+                    )
+                  : activeNodeObj && React.createElement(
+                      React.Fragment,
+                      null,
+                      React.createElement(
+                        "div",
+                        { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
+                        React.createElement(
+                          "div",
+                          null,
+                          React.createElement("div", { style: { fontWeight: 700, fontSize: 14 } }, activeNodeObj.node_id),
+                          React.createElement("div", { className: "eda-muted" }, `${activeNodeObj.kind}${activeNodeObj.host ? ` · ${activeNodeObj.host}` : ""}`),
+                        ),
+                        React.createElement(
+                          "div",
+                          { style: { display: "flex", gap: 6 } },
+                          React.createElement(
+                            "button",
+                            {
+                              type: "button",
+                              className: "eda-btn eda-btn-out",
+                              onClick: () => {
+                                setModalView("add");
+                                setAddKind(activeNodeObj.kind);
+                                setAddHost(activeNodeObj.host || "");
+                                void handleProbe(activeNodeObj.kind, activeNodeObj.host || "");
+                              },
+                            },
+                            React.createElement(Svg, { d: ICONS.plus, size: 12 }),
+                            React.createElement("span", null, "Add Version"),
+                          ),
+                          React.createElement(
+                            "button",
+                            {
+                              type: "button",
+                              className: "eda-btn eda-btn-danger",
+                              onClick: async () => {
+                                await client.removeNode(activeNodeObj.node_id);
+                                const fresh = await client.fetchTopology(false);
+                                setTopo(fresh);
+                                setSelectedNodeId(fresh.nodes?.[0]?.node_id || null);
+                              },
+                            },
+                            React.createElement(Svg, { d: ICONS.trash, size: 12 }),
+                            React.createElement("span", null, "Remove"),
+                          ),
+                        ),
+                      ),
+                      ...(activeNodeObj.installs || []).map((inst) => {
+                        const isF = focus.mode === "focus" && focus.connection_id === inst.connection_id;
+                        const sess = shortSessionLabel(inst);
+                        return React.createElement(
+                          "div",
+                          { key: inst.connection_id, className: `eda-card${isF ? " sel" : ""}` },
+                          React.createElement(
+                            "div",
+                            { style: { minWidth: 0 } },
+                            React.createElement(
+                              "div",
+                              { style: { display: "flex", alignItems: "center", gap: 6, fontWeight: 600 } },
+                              React.createElement("span", { className: `eda-dot${inst.reachable === false ? " eda-dot-err" : inst.reachable === true ? "" : " eda-dot-off"}` }),
+                              React.createElement("span", null, formatInstallTitle(inst)),
+                              isF && React.createElement("span", { className: "eda-tag" }, focus.locked ? "🔒 LOCKED" : "DEFAULT"),
+                            ),
+                            React.createElement("div", { className: "eda-muted eda-trunc" }, `${inst.connection_id}${inst.install_root ? ` · ${inst.install_root}` : ""}`),
+                            sess && React.createElement("div", { className: "eda-muted" }, sess),
+                          ),
+                          React.createElement(
+                            "div",
+                            { style: { display: "flex", gap: 5, flex: "none" } },
+                            React.createElement(
+                              "button",
+                              {
+                                type: "button",
+                                className: `eda-btn${isF ? " eda-btn-out" : " eda-btn-pri"}`,
+                                onClick: () => void handleSetFocus(isF ? { mode: "auto" } : { mode: "focus", connection_id: inst.connection_id, locked: false }),
+                              },
+                              React.createElement("span", null, isF ? "Unfocus" : "Focus"),
+                            ),
+                            React.createElement(
+                              "button",
+                              {
+                                type: "button",
+                                className: "eda-btn eda-btn-icon eda-btn-danger",
+                                title: "Remove this EDA version",
+                                onClick: async () => {
+                                  await client.removeTarget(inst.connection_id);
+                                  const fresh = await client.fetchTopology(false);
+                                  setTopo(fresh);
+                                },
+                              },
+                              React.createElement(Svg, { d: ICONS.x, size: 12 }),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+              ),
+            ),
+          ),
+        ),
       );
     }
 

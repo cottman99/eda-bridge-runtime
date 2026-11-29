@@ -100,6 +100,7 @@ function createApiClient(apiUrl, token) {
     apiUrl: base,
     token,
     fetchTargets: () => req("/v1/targets"),
+    fetchTopology: (refresh = false) => req(`/v1/topology${refresh ? "?refresh=1" : ""}`),
     fetchJobs: (limit = 15) => req(`/v1/jobs?limit=${limit}`),
     async mcpRequest(method, params = {}) {
       const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -150,8 +151,37 @@ function createApiClient(apiUrl, token) {
   };
 }
 
-function formatTurnContext(batch, jobs) {
+function formatTurnContext(batch, jobs, topology, focus) {
   const lines = [];
+  const nodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
+  if (nodes.length > 0) {
+    const f = focus || topology?.focus || {};
+    let focusNote = "mode=auto (choose autonomously from prompt or ask if ambiguous)";
+    if (f.mode === "focus" && f.connection_id) {
+      focusNote = f.locked
+        ? `LOCKED focus=${f.connection_id}${f.workspace ? ` workspace=${f.workspace}` : ""} (mutating eda_run restricted to this target)`
+        : `soft focus=${f.connection_id}${f.workspace ? ` workspace=${f.workspace}` : ""} (default for implicit requests; explicit cross-node/project routing allowed)`;
+    }
+    lines.push(`[EDA Environment | ${focusNote}]`);
+    for (const node of nodes.slice(0, 6)) {
+      const instText = (node.installs || [])
+        .slice(0, 6)
+        .map((inst) => {
+          const ver = inst.version || inst.label || inst.eda;
+          const active = inst.active_session;
+          const activeDesc = active
+            ? `, active=${active.display || active.workspace || active.project || "live"}`
+            : inst.reachable === true
+              ? ", ready"
+              : inst.reachable === false
+                ? ", offline"
+                : "";
+          return `${inst.connection_id}(${inst.eda} ${ver}${activeDesc})`;
+        })
+        .join(", ");
+      lines.push(`- node=${node.node_id} (${node.kind}${node.host ? `:${node.host}` : ""}): ${instText}`);
+    }
+  }
   if (batch && Array.isArray(batch.groups) && batch.groups.length > 0) {
     lines.push(`[EDA Staged Batch ${batch.batch_id} | state=${batch.state}]`);
     for (const g of batch.groups) {
@@ -180,7 +210,7 @@ export async function apply(ctx, config = {}) {
     ctx.logger?.info?.(`eda-bridge: self-hosted eda-runtime listening on ${serverInfo.api_url}`);
   }
 
-  let latestBatch = null, latestJobs = [], latestTargets = [];
+  let latestBatch = null, latestJobs = [], latestTargets = [], latestTopology = null, latestFocus = null;
   const registeredTools = [];
   const client = serverInfo ? createApiClient(serverInfo.api_url, serverInfo.token) : null;
 
@@ -203,13 +233,16 @@ export async function apply(ctx, config = {}) {
       if (typeof dispose === "function") inner.effect(() => dispose, "eda-bridge-webserver-info");
     });
 
-    // 2. Inject live staged A/B annotations into DeepSeek system prompt.
+    // 2. Inject live Node topology, Soft/Locked Focus, and staged A/B annotations into DeepSeek system prompt.
     ctx.inject(["systemPrompt"], (inner) => {
       inner.systemPrompt.section({
         name: "eda-bridge",
         order: inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
         interpolate: false,
-        text: () => (config.autoInjectContext === false ? "" : formatTurnContext(latestBatch, latestJobs)),
+        text: () =>
+          config.autoInjectContext === false
+            ? ""
+            : formatTurnContext(latestBatch, latestJobs, latestTopology, latestFocus),
       });
     });
   }
@@ -258,6 +291,8 @@ export async function apply(ctx, config = {}) {
     else registerOne();
   }
 
+  latestTopology = await client.fetchTopology(false).catch(() => null);
+  latestFocus = latestTopology?.focus ?? null;
   latestTargets = (await client.fetchTargets().catch(() => ({ targets: [] }))).targets;
 
   const startSub = () =>
@@ -266,8 +301,23 @@ export async function apply(ctx, config = {}) {
         if (ev.event === "snapshot") {
           latestBatch = ev.data.batch ?? latestBatch;
           latestJobs = ev.data.jobs ?? latestJobs;
+          latestTopology = ev.data.topology ?? latestTopology;
+          latestFocus = ev.data.focus ?? latestTopology?.focus ?? latestFocus;
+        } else if (ev.event === "topology.updated") {
+          latestTopology = ev.data ?? latestTopology;
+          latestFocus = ev.data?.focus ?? latestFocus;
+        } else if (ev.event === "focus.updated") {
+          latestFocus = ev.data?.focus ?? latestFocus;
+          if (latestTopology) latestTopology = { ...latestTopology, focus: latestFocus };
         } else if (ev.event === "targets.updated") {
           latestTargets = ev.data.targets ?? latestTargets;
+          if (ev.data.nodes) {
+            latestTopology = {
+              ...(latestTopology || {}),
+              nodes: ev.data.nodes,
+              focus: ev.data.focus ?? latestFocus,
+            };
+          }
         } else if (ev.event === "staging.updated" || ev.event === "staging.dispatched") {
           latestBatch = ev.data.batch ?? latestBatch;
         } else {

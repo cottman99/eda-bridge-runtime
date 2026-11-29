@@ -16,6 +16,20 @@ from .transport import PersistentStdioTransport, SSHStdioTransport, Transport
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
+def _slug_node_id(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value.strip()).strip("-._").lower()
+    return (cleaned or "remote")[:64]
+
+
+def _short_eda_label(vendor_eda: str) -> str:
+    low = vendor_eda.strip().lower()
+    if "ads" in low:
+        return "ads"
+    if "ansys" in low or "hfss" in low or "aedt" in low:
+        return "ansysem"
+    return low
+
+
 def runtime_home() -> Path:
     return Path(os.environ.get("EDA_RUNTIME_HOME", Path.home() / ".eda-bridge-runtime"))
 
@@ -34,6 +48,11 @@ class ConnectionSpec:
     ssh_options: tuple[str, ...] = ()
     timeout_seconds: float = 30
     origin_id: str | None = None
+    node_id: str | None = None
+    label: str | None = None
+    version: str | None = None
+    install_root: str | None = None
+    display: str | None = None
 
     def __post_init__(self) -> None:
         if not _ID.fullmatch(self.connection_id):
@@ -50,11 +69,25 @@ class ConnectionSpec:
             raise ValueError("timeout_seconds must be positive")
         if self.origin_id and not _ID.fullmatch(self.origin_id):
             raise ValueError("origin_id must be 1..64 safe identifier characters")
+        if self.node_id and not _ID.fullmatch(self.node_id):
+            raise ValueError("node_id must be 1..64 safe identifier characters")
+
+    def effective_node_id(self) -> str:
+        if self.node_id:
+            return self.node_id
+        if self.kind == "local":
+            return "local"
+        host_part = str(self.host or "remote").split("@")[-1]
+        return _slug_node_id(host_part)
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
         value["command"] = list(self.command)
         value["ssh_options"] = list(self.ssh_options)
+        # Keep serialized payload clean: omit unset optional metadata keys so v1 consumers stay tidy
+        for opt_key in ("node_id", "label", "version", "install_root", "display"):
+            if value.get(opt_key) is None:
+                value.pop(opt_key, None)
         return value
 
     @classmethod
@@ -62,7 +95,23 @@ class ConnectionSpec:
         data = dict(value)
         data["command"] = tuple(data.get("command", ()))
         data["ssh_options"] = tuple(data.get("ssh_options", ()))
-        return cls(**data)
+        allowed = {
+            "connection_id",
+            "eda",
+            "kind",
+            "command",
+            "host",
+            "ssh_options",
+            "timeout_seconds",
+            "origin_id",
+            "node_id",
+            "label",
+            "version",
+            "install_root",
+            "display",
+        }
+        filtered = {k: v for k, v in data.items() if k in allowed}
+        return cls(**filtered)
 
     def open(self) -> Transport:
         if self.kind == "local":
@@ -129,6 +178,52 @@ class ConnectionRegistry:
         if removed:
             self._write(list(values.values()))
         return removed
+
+    def remove_node(self, node_id: str) -> list[str]:
+        """Remove all registered EDA installs belonging to one logical node."""
+        target = node_id.strip().lower()
+        existing = self.list()
+        kept: list[ConnectionSpec] = []
+        removed_ids: list[str] = []
+        for item in existing:
+            if item.effective_node_id().lower() == target:
+                removed_ids.append(item.connection_id)
+            else:
+                kept.append(item)
+        if removed_ids:
+            self._write(kept)
+        return removed_ids
+
+    def list_nodes(self) -> list[dict[str, Any]]:
+        """Group flat connection specs into first-class Node -> Installs structures."""
+        grouped: dict[str, dict[str, Any]] = {}
+        for spec in self.list():
+            nid = spec.effective_node_id()
+            node = grouped.get(nid)
+            if node is None:
+                node = {
+                    "node_id": nid,
+                    "kind": spec.kind,
+                    "host": spec.host,
+                    "ssh_options": list(spec.ssh_options),
+                    "installs": [],
+                }
+                grouped[nid] = node
+            node["installs"].append(
+                {
+                    "connection_id": spec.connection_id,
+                    "eda": _short_eda_label(spec.eda),
+                    "vendor_eda": spec.eda,
+                    "label": spec.label or spec.version or spec.connection_id,
+                    "version": spec.version,
+                    "install_root": spec.install_root,
+                    "display": spec.display,
+                }
+            )
+        return sorted(
+            grouped.values(),
+            key=lambda n: (0 if n["kind"] == "local" else 1, n["node_id"]),
+        )
 
     def resolve(
         self,
