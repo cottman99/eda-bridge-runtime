@@ -31,7 +31,13 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="eda-runtime")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("doctor")
+    doctor = sub.add_parser("doctor")
+    doctor.add_argument("--registry", type=Path)
+    doctor.add_argument(
+        "--probe",
+        action="store_true",
+        help="Actively probe all registered nodes in parallel during doctor.",
+    )
     resources = sub.add_parser("resources")
     resource_sub = resources.add_subparsers(dest="resource_command", required=True)
     resource_sub.add_parser("status")
@@ -211,6 +217,47 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in {"mcp", "hook"}:
         _configure_protocol_stdio()
     if args.command == "doctor":
+        import urllib.request
+
+        from .connections import runtime_home
+        from .local_api import default_server_state_path
+        from .provisioner import _locate_package_root
+        from .vnext_core import VNextControlPlane
+
+        home = runtime_home()
+        registry = ConnectionRegistry(args.registry)
+        sym_dir = home / "symbol-indexes"
+        sym_count = len(list(sym_dir.glob("sym-*.sqlite3"))) if sym_dir.is_dir() else 0
+
+        sp = default_server_state_path()
+        server_diag: dict[str, object] = {"running": False, "state_path": str(sp)}
+        if sp.is_file():
+            try:
+                sinfo = json.loads(sp.read_text(encoding="utf-8"))
+                api_url = str(sinfo.get("api_url") or "").rstrip("/")
+                tok = str(sinfo.get("token") or "")
+                if api_url:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(f"{api_url}/v1/health", timeout=2.0) as resp:
+                        if resp.status == 200:
+                            server_diag = {
+                                "running": True,
+                                "api_url": api_url,
+                                "ui_url": f"{api_url}/ui?token={tok}" if tok else None,
+                                "pid": sinfo.get("pid"),
+                            }
+            except Exception:
+                server_diag["stale_state"] = True
+
+        control = VNextControlPlane(registry=registry)
+        try:
+            topo = control.topology(refresh=bool(getattr(args, "probe", False)))
+            mem_count = len(control.memory.list_recent(limit=500))
+        finally:
+            control.close()
+
+        ads_pkg = _locate_package_root("ads_agent_bridge")
+        ansys_pkg = _locate_package_root("ansysem_agent_bridge")
         print(
             json.dumps(
                 {
@@ -218,7 +265,18 @@ def main(argv: list[str] | None = None) -> int:
                     "runtime": RuntimeFacts(__version__).to_dict(),
                     "actor": ActorIdentity.detect().to_dict(),
                     "protocols": {"request": 1, "context": [1, 2], "handshake": 1},
+                    "package_path": str(Path(__file__).resolve()),
+                    "runtime_home": str(home),
+                    "bridges": {
+                        "ads_agent_bridge": str(ads_pkg) if ads_pkg else None,
+                        "ansysem_agent_bridge": str(ansys_pkg) if ansys_pkg else None,
+                    },
+                    "server": server_diag,
+                    "topology": topo,
+                    "symbol_indexes": {"cache_dir": str(sym_dir), "count": sym_count},
+                    "verified_memory_count": mem_count,
                 },
+                ensure_ascii=False,
                 indent=2,
             )
         )

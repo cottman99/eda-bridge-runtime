@@ -52,7 +52,7 @@ class PersistentStdioTransport(Transport):
         self._stdout_queue: queue.Queue[str | None] = queue.Queue()
         self._stderr_tail: deque[str] = deque(maxlen=40)
 
-    def _start(self) -> None:
+    def _start(self, *, timeout_override: float | None = None) -> None:
         if self._process and self._process.poll() is None:
             return
         process_group: dict[str, Any]
@@ -75,7 +75,10 @@ class PersistentStdioTransport(Transport):
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         try:
-            handshake = self._exchange({"protocol": HANDSHAKE_PROTOCOL, "versions": [1]})
+            handshake = self._exchange(
+                {"protocol": HANDSHAKE_PROTOCOL, "versions": [1]},
+                timeout_override=timeout_override,
+            )
         except Exception:
             self.close()
             raise
@@ -94,36 +97,63 @@ class PersistentStdioTransport(Transport):
         for line in self._process.stderr:
             self._stderr_tail.append(line.rstrip())
 
-    def _exchange(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _exchange(
+        self, payload: dict[str, Any], *, timeout_override: float | None = None
+    ) -> dict[str, Any]:
         assert self._process and self._process.stdin
+        timeout = (
+            float(timeout_override) if timeout_override is not None else self.timeout_seconds
+        )
         self._process.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
         self._process.stdin.flush()
         try:
-            line = self._stdout_queue.get(timeout=self.timeout_seconds)
+            line = self._stdout_queue.get(timeout=timeout)
         except queue.Empty as exc:
+            # Close poisoned subprocess so a delayed reply can never desync the next call.
+            self.close()
             raise TimeoutError(
-                f"runtime stdio timed out after {self.timeout_seconds:g} seconds"
+                f"runtime stdio timed out after {timeout:g} seconds"
             ) from exc
         if not line:
             error = "\n".join(self._stderr_tail)
+            self.close()
             raise ConnectionError(f"runtime stdio closed: {error[-1000:]}")
-        return json.loads(line)
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError as exc:
+            self.close()
+            raise ConnectionError(f"runtime stdio emitted invalid JSON: {line[:200]!r}") from exc
+        if not isinstance(parsed, dict):
+            self.close()
+            raise ConnectionError("runtime stdio emitted non-object JSON frame")
+        return parsed
 
-    def request(self, request: RequestEnvelope) -> ResponseEnvelope:
+    def request(
+        self, request: RequestEnvelope, *, timeout_seconds: float | None = None
+    ) -> ResponseEnvelope:
         with self._lock:
-            self._start()
+            self._start(timeout_override=timeout_seconds)
             try:
-                data = self._exchange(request.to_dict())
-            except (BrokenPipeError, ConnectionError) as exc:
+                data = self._exchange(request.to_dict(), timeout_override=timeout_seconds)
+            except TimeoutError:
+                raise
+            except (BrokenPipeError, ConnectionError, OSError) as exc:
                 self.close()
                 if request.is_mutating:
                     raise ConnectionError(
                         "connection was lost during a mutating request; query with the same "
                         "idempotency key instead of blindly replaying it"
                     ) from exc
-                self._start()
-                data = self._exchange(request.to_dict())
-            return ResponseEnvelope(**data)
+                self._start(timeout_override=timeout_seconds)
+                data = self._exchange(request.to_dict(), timeout_override=timeout_seconds)
+            resp = ResponseEnvelope(**data)
+            if resp.request_id and request.request_id and resp.request_id != request.request_id:
+                self.close()
+                raise ConnectionError(
+                    f"runtime response request_id mismatch "
+                    f"(expected {request.request_id}, got {resp.request_id}); transport reset"
+                )
+            return resp
 
     def close(self) -> None:
         process = self._process
@@ -279,6 +309,25 @@ def _terminate_and_wait_for_windows_processes(process_ids: set[int], *, deadline
         return
 
 
+_DEFAULT_SSH_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("BatchMode", "yes"),
+    ("ConnectTimeout", "10"),
+    ("ServerAliveInterval", "15"),
+    ("ServerAliveCountMax", "3"),
+)
+
+
+def _merge_ssh_options(user_options: Sequence[str]) -> list[str]:
+    """Inject resilient non-interactive keepalive defaults without overriding user flags."""
+    opts = list(user_options)
+    joined_low = " ".join(opts).casefold()
+    injected: list[str] = []
+    for key, val in _DEFAULT_SSH_OPTIONS:
+        if f"{key.casefold()}=" not in joined_low:
+            injected.extend(["-o", f"{key}={val}"])
+    return [*injected, *opts]
+
+
 class SSHStdioTransport(PersistentStdioTransport):
     def __init__(
         self,
@@ -291,7 +340,8 @@ class SSHStdioTransport(PersistentStdioTransport):
     ):
         if not host or host.startswith("-"):
             raise ValueError("invalid SSH host")
-        command = [ssh_binary, *ssh_options, host, shlex.join(remote_command)]
+        merged_opts = _merge_ssh_options(ssh_options)
+        command = [ssh_binary, *merged_opts, host, shlex.join(remote_command)]
         super().__init__(command, timeout_seconds=timeout_seconds)
 
 

@@ -153,7 +153,9 @@ class VNextHTTPServer:
     def _sync_loop(self) -> None:
         while not self._stop_event.wait(self.sync_interval_seconds):
             try:
-                self.control.sync_remote_staging()
+                self.control.sync_remote_staging(
+                    respect_backoff=True, probe_timeout_seconds=8.0
+                )
             except Exception:
                 continue
 
@@ -302,6 +304,17 @@ class VNextHTTPServer:
                     if path == "/v1/focus":
                         self._send_json(200, {"focus": outer.control.focus.get()})
                         return
+                    if path == "/v1/memory":
+                        eda_f = (query.get("eda") or [None])[0]
+                        q = (query.get("query") or [None])[0]
+                        limit = int((query.get("limit") or ["20"])[0])
+                        items = (
+                            outer.control.memory.search(q, eda=eda_f, limit=limit)
+                            if q
+                            else outer.control.memory.list_recent(eda=eda_f, limit=limit)
+                        )
+                        self._send_json(200, {"memories": items})
+                        return
                     if path == "/v1/targets":
                         self._send_json(
                             200,
@@ -414,7 +427,43 @@ class VNextHTTPServer:
                             },
                         )
                         outer.control.events.publish("topology.updated", topo)
+                        # Non-blocking background pre-warm of version-locked docs & symbol FTS5.
+                        reg_list = list(result.get("registered") or [])
+                        if reg_list:
+                            def _prewarm(items: list[dict[str, Any]]) -> None:
+                                for item in items:
+                                    cid = item.get("connection_id")
+                                    eda_raw = str(item.get("eda") or "")
+                                    eda_s = "ads" if "ads" in eda_raw.lower() else "ansysem"
+                                    if cid:
+                                        with contextlib.suppress(Exception):
+                                            outer.control.docs(
+                                                eda=eda_s,
+                                                query="open",
+                                                scope="all",
+                                                limit=1,
+                                                connection=str(cid),
+                                            )
+
+                            threading.Thread(
+                                target=_prewarm,
+                                args=(reg_list,),
+                                name="eda-docs-prewarm",
+                                daemon=True,
+                            ).start()
                         self._send_json(200, result)
+                        return
+                    if path == "/v1/memory":
+                        mem = outer.control.memory.remember(
+                            eda=str(body.get("eda") or ""),
+                            title=str(body.get("title") or ""),
+                            note=str(body.get("note") or ""),
+                            version=body.get("version"),
+                            snippet=str(body.get("snippet") or ""),
+                            job_id=body.get("job_id"),
+                            tags=tuple(body.get("tags") or ()),
+                        )
+                        self._send_json(200, {"memory": mem})
                         return
                     if path == "/v1/focus":
                         req_mode = str(
@@ -517,6 +566,13 @@ class VNextHTTPServer:
                             "topology.updated", outer.control.topology(refresh=False)
                         )
                         self._send_json(200, {"focus": focus_state})
+                        return
+                    if path.startswith("/v1/memory/"):
+                        mid = urllib.parse.unquote(path[len("/v1/memory/") :]).strip("/")
+                        removed = outer.control.memory.delete(mid)
+                        self._send_json(
+                            200 if removed else 404, {"removed": removed, "memory_id": mid}
+                        )
                         return
                     if path.startswith("/v1/nodes/"):
                         node_id = urllib.parse.unquote(path[len("/v1/nodes/") :]).strip("/")

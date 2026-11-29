@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import concurrent.futures
 import contextlib
 import hashlib
+import inspect
 import json
 import sys
 import threading
@@ -18,6 +20,7 @@ from .connections import ConnectionRegistry, ConnectionSpec, runtime_home
 from .protocol import RequestEnvelope, ResponseEnvelope, project_run, utc_now
 from .staging import EventBus, StagingStore, eda_vendor_name, normalize_eda_short
 from .transport import Transport
+from .verified_memory import VerifiedMemoryStore
 from .vnext_jobs import VALID_ROLLBACK_MODES, VNextJobStore
 
 MCP_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -146,21 +149,30 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "eda.job",
-        "title": "Inspect, Accept, Rollback, or Cancel EDA Job",
+        "title": "Inspect, Accept, Rollback, Remember, or Cancel EDA Job",
         "description": (
             "Check or wait for a durable job's progress/metrics, rollback a live patch according "
             "to its reported rollback_mode, accept a patch (never implicitly saving the original "
-            "project), or cancel a running solve."
+            "project), promote a passed job's verified pitfall/recipe into version-scoped "
+            "verified_memory (action='remember'), or cancel a running solve."
         ),
         "inputSchema": _obj_schema(
             {
                 "job_id": {"type": "string", "minLength": 3, "maxLength": 128},
                 "action": {
                     "type": "string",
-                    "enum": ["status", "wait", "accept", "rollback", "cancel"],
+                    "enum": ["status", "wait", "accept", "rollback", "cancel", "remember"],
                 },
                 "connection": {"type": "string"},
                 "wait_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
+                "title": {
+                    "type": "string",
+                    "description": "Short title when action='remember'.",
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Verified rule, pitfall, or takeaway when action='remember'.",
+                },
             },
             ("job_id", "action"),
         ),
@@ -355,6 +367,7 @@ class VNextControlPlane:
         staging: StagingStore | None = None,
         jobs: VNextJobStore | None = None,
         focus: FocusStore | None = None,
+        memory: VerifiedMemoryStore | None = None,
         event_bus: EventBus | None = None,
         transport_factory: Callable[[ConnectionSpec], Transport] | None = None,
         state_dir: str | Path | None = None,
@@ -367,11 +380,13 @@ class VNextControlPlane:
         )
         self.focus = focus or FocusStore(base_dir / "vnext-focus.json", event_bus=self.events)
         self.jobs = jobs or VNextJobStore(base_dir / "vnext-jobs.sqlite3")
+        self.memory = memory or VerifiedMemoryStore(base_dir / "verified-memory.sqlite3")
         self._transport_factory = transport_factory
         self._transports: dict[str, Transport] = {}
         self._transport_lock = threading.RLock()
         self._live_cache: dict[str, dict[str, Any]] = {}
         self._live_cache_lock = threading.RLock()
+        self._backoff: dict[str, tuple[int, float]] = {}
 
     def close(self) -> None:
         with self._transport_lock:
@@ -380,6 +395,7 @@ class VNextControlPlane:
                     transport.close()
             self._transports.clear()
         self.jobs.close()
+        self.memory.close()
 
     def _get_transport(self, spec: ConnectionSpec) -> Transport:
         with self._transport_lock:
@@ -409,6 +425,7 @@ class VNextControlPlane:
         purpose: str,
         idempotency_key: str | None = None,
         target_extra: Mapping[str, Any] | None = None,
+        timeout_seconds: float | None = None,
     ) -> ResponseEnvelope:
         target: dict[str, Any] = {
             "eda": spec.eda,
@@ -424,6 +441,10 @@ class VNextControlPlane:
         )
         transport = self._get_transport(spec)
         try:
+            if timeout_seconds is not None:
+                sig = inspect.signature(transport.request)
+                if "timeout_seconds" in sig.parameters:
+                    return transport.request(envelope, timeout_seconds=timeout_seconds)
             return transport.request(envelope)
         except Exception:
             self._drop_transport(spec.connection_id)
@@ -668,76 +689,128 @@ class VNextControlPlane:
             },
         }
 
+    def _probe_one_connection(
+        self,
+        spec: ConnectionSpec,
+        *,
+        respect_backoff: bool,
+        probe_timeout_seconds: float | None,
+    ) -> tuple[dict[str, Any], dict[tuple[str, str], str]]:
+        short = normalize_eda_short(spec.eda) or spec.eda
+        now = time.monotonic()
+        with self._live_cache_lock:
+            failures, retry_at = self._backoff.get(spec.connection_id, (0, 0.0))
+            cached = self._live_cache.get(spec.connection_id)
+        if respect_backoff and failures > 0 and now < retry_at and cached is not None:
+            return dict(cached), {}
+
+        view: dict[str, Any] = {
+            "connection_id": spec.connection_id,
+            "node_id": spec.effective_node_id(),
+            "eda": short,
+            "kind": spec.kind,
+            "host": spec.host,
+            "label": spec.label or spec.version or spec.connection_id,
+            "install_root": spec.install_root,
+            "reachable": False,
+            "active_session": None,
+        }
+        fps_out: dict[tuple[str, str], str] = {}
+        try:
+            resp = self._request(
+                spec,
+                operation="vnext.context",
+                payload={"mutating": False},
+                purpose=f"Sync vNext context and staging from {spec.connection_id}",
+                timeout_seconds=probe_timeout_seconds,
+            )
+            if resp.status == "passed":
+                data = _extract_data(resp.to_dict())
+                view["reachable"] = True
+                view["active_session"] = data.get("active_session")
+                if "live_sessions" in data:
+                    view["live_sessions"] = data.get("live_sessions")
+                view["version"] = data.get("version") or spec.version
+                if "docs_ready" in data:
+                    view["docs_ready"] = bool(data["docs_ready"])
+                fps = data.get("fingerprints") or {}
+                if isinstance(fps, Mapping):
+                    for raw_key, fp in fps.items():
+                        if isinstance(raw_key, str) and "|" in raw_key:
+                            ws, cv = raw_key.split("|", 1)
+                            fps_out[(ws, cv)] = str(fp)
+                elif isinstance(fps, list):
+                    for item in fps:
+                        if isinstance(item, Mapping):
+                            fps_out[
+                                (
+                                    str(item.get("workspace") or ""),
+                                    str(item.get("cellview") or ""),
+                                )
+                            ] = str(item.get("fingerprint") or "")
+                remote_batch = data.get("staged_batch")
+                if isinstance(remote_batch, Mapping):
+                    self.staging.merge_remote_batch(
+                        connection_id=spec.connection_id,
+                        eda=short,
+                        remote_batch=remote_batch,
+                    )
+            else:
+                view["error"] = (resp.error or {}).get("message") or resp.status
+        except Exception as exc:
+            view["error"] = str(exc)
+
+        view["checked_at"] = utc_now()
+        with self._live_cache_lock:
+            self._live_cache[spec.connection_id] = dict(view)
+            if view["reachable"]:
+                self._backoff.pop(spec.connection_id, None)
+            else:
+                new_fail = failures + 1
+                delay = min(30.0, 5.0 * (2 ** min(new_fail - 1, 3)))
+                self._backoff[spec.connection_id] = (new_fail, time.monotonic() + delay)
+        return view, fps_out
+
     def sync_remote_staging(
         self,
         *,
         eda: str | None = None,
         connection: str | None = None,
         node: str | None = None,
+        respect_backoff: bool = False,
+        probe_timeout_seconds: float | None = 10.0,
     ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
-        """Probe candidate connections, merge remote staged groups, and collect fingerprints."""
+        """Probe candidate connections in parallel, merge staging, and collect fingerprints."""
         candidates = self._candidate_connections(eda=eda, connection=connection, node=node)
+        if not candidates:
+            return [], {}
+        if len(candidates) == 1:
+            view, fps = self._probe_one_connection(
+                candidates[0],
+                respect_backoff=respect_backoff,
+                probe_timeout_seconds=probe_timeout_seconds,
+            )
+            return [view], fps
+
         connection_views: list[dict[str, Any]] = []
         live_fingerprints: dict[tuple[str, str], str] = {}
-
-        for spec in candidates:
-            short = normalize_eda_short(spec.eda) or spec.eda
-            view: dict[str, Any] = {
-                "connection_id": spec.connection_id,
-                "node_id": spec.effective_node_id(),
-                "eda": short,
-                "kind": spec.kind,
-                "host": spec.host,
-                "label": spec.label or spec.version or spec.connection_id,
-                "install_root": spec.install_root,
-                "reachable": False,
-                "active_session": None,
-            }
-            try:
-                resp = self._request(
+        max_workers = min(8, len(candidates))
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="eda-sync"
+        ) as pool:
+            futures = [
+                pool.submit(
+                    self._probe_one_connection,
                     spec,
-                    operation="vnext.context",
-                    payload={"mutating": False},
-                    purpose=f"Sync vNext context and staging from {spec.connection_id}",
+                    respect_backoff=respect_backoff,
+                    probe_timeout_seconds=probe_timeout_seconds,
                 )
-                if resp.status == "passed":
-                    data = _extract_data(resp.to_dict())
-                    view["reachable"] = True
-                    view["active_session"] = data.get("active_session")
-                    if "live_sessions" in data:
-                        view["live_sessions"] = data.get("live_sessions")
-                    view["version"] = data.get("version") or spec.version
-                    fps = data.get("fingerprints") or {}
-                    if isinstance(fps, Mapping):
-                        for raw_key, fp in fps.items():
-                            if isinstance(raw_key, str) and "|" in raw_key:
-                                ws, cv = raw_key.split("|", 1)
-                                live_fingerprints[(ws, cv)] = str(fp)
-                    elif isinstance(fps, list):
-                        for item in fps:
-                            if isinstance(item, Mapping):
-                                live_fingerprints[
-                                    (
-                                        str(item.get("workspace") or ""),
-                                        str(item.get("cellview") or ""),
-                                    )
-                                ] = str(item.get("fingerprint") or "")
-                    remote_batch = data.get("staged_batch")
-                    if isinstance(remote_batch, Mapping):
-                        self.staging.merge_remote_batch(
-                            connection_id=spec.connection_id,
-                            eda=short,
-                            remote_batch=remote_batch,
-                        )
-                else:
-                    view["error"] = (resp.error or {}).get("message") or resp.status
-            except Exception as exc:
-                view["error"] = str(exc)
-            view["checked_at"] = utc_now()
-            with self._live_cache_lock:
-                self._live_cache[spec.connection_id] = dict(view)
-            connection_views.append(view)
-
+                for spec in candidates
+            ]
+            for fut in futures:
+                view, fps = fut.result()
+                connection_views.append(view)
+                live_fingerprints.update(fps)
         return connection_views, live_fingerprints
 
     # ── Primitive 1: eda.context ──────────────────────────────────────────────
@@ -856,16 +929,21 @@ class VNextControlPlane:
                 if scope == "symbol":
                     warnings.append(f"docs.symbol failed: {(resp.error or {}).get('message')}")
 
+        effective_version = version or spec.version
+        verified_mem = self.memory.search(
+            query, eda=short_eda, version=effective_version, limit=min(3, limit)
+        )
         return {
-            "status": "ok" if (hits or symbols or not warnings) else "error",
+            "status": "ok" if (hits or symbols or verified_mem or not warnings) else "error",
             "connection_id": spec.connection_id,
             "eda": short_eda,
-            "version": version,
+            "version": effective_version,
             "query": query,
             "scope": scope,
             "hits": hits,
             "symbols": symbols,
             "snippets": snippets,
+            "verified_memory": verified_mem,
             **({"warnings": warnings} if warnings else {}),
         }
 
@@ -985,9 +1063,21 @@ class VNextControlPlane:
             and cur_focus.get("workspace")
             else None
         )
-        inferred_workspace = workspace or next(
-            (str(g.get("workspace")) for g in relevant_groups if g.get("workspace")),
-            focus_ws,
+        with self._live_cache_lock:
+            live_sess = (self._live_cache.get(spec.connection_id) or {}).get("active_session")
+        active_ws = None
+        if isinstance(live_sess, Mapping):
+            raw_ws = live_sess.get("workspace") or live_sess.get("project")
+            if isinstance(raw_ws, str) and raw_ws.strip():
+                active_ws = raw_ws.strip()
+        inferred_workspace = (
+            workspace
+            or next(
+                (str(g.get("workspace")) for g in relevant_groups if g.get("workspace")),
+                None,
+            )
+            or focus_ws
+            or active_ws
         )
         inferred_cellview = next(
             (str(g.get("cellview")) for g in relevant_groups if g.get("cellview")),
@@ -1009,6 +1099,7 @@ class VNextControlPlane:
                 "workspace": inferred_workspace,
                 "cellview": inferred_cellview,
                 "group_ids": [g.get("group_id") for g in relevant_groups],
+                "code": code[:4000],
             },
         )
         self.events.publish(
@@ -1158,11 +1249,35 @@ class VNextControlPlane:
         action: str,
         connection: str | None = None,
         wait_seconds: int | None = None,
+        title: str | None = None,
+        note: str | None = None,
     ) -> dict[str, Any]:
-        if action not in {"status", "wait", "accept", "rollback", "cancel"}:
-            raise ValueError("action must be status, wait, accept, rollback, or cancel")
+        if action not in {"status", "wait", "accept", "rollback", "cancel", "remember"}:
+            raise ValueError(
+                "action must be status, wait, accept, rollback, cancel, or remember"
+            )
         record = self.jobs.get(job_id)
         spec = self.registry.resolve(connection_id=connection or record["connection_id"])
+
+        if action == "remember":
+            if record["state"] != "passed":
+                raise ValueError(
+                    f"only passed jobs can be promoted to verified_memory (state={record['state']})"
+                )
+            with self._live_cache_lock:
+                cached = self._live_cache.get(spec.connection_id) or {}
+            ver = str(cached.get("version") or spec.version or "")
+            payload = record.get("payload") or {}
+            mem = self.memory.remember(
+                eda=record["eda"],
+                version=ver,
+                title=title or record["summary"],
+                note=note or str(payload.get("diff_summary") or record["summary"]),
+                snippet=str(payload.get("code") or ""),
+                job_id=job_id,
+                tags=(record["mode"],),
+            )
+            return self._job_view(record, action="remember", memory=mem)
 
         if action == "accept":
             if record["rolled_back"]:
@@ -1450,6 +1565,8 @@ class VNextMCPHandler:
                     action=str(arguments["action"]),
                     connection=arguments.get("connection"),
                     wait_seconds=arguments.get("wait_seconds"),
+                    title=arguments.get("title"),
+                    note=arguments.get("note"),
                 )
             else:
                 return self._error(req_id, -32602, f"Unknown tool: {name}")
