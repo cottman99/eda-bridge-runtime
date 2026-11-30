@@ -6,11 +6,16 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
     const React = require("react");
     const { useEffect, useRef, useState } = React;
+    let createPortal = null;
+    try {
+      const ReactDOM = require("react-dom");
+      createPortal = ReactDOM?.createPortal || ReactDOM?.default?.createPortal || null;
+    } catch {}
 
     const inject = ["slots"];
 
     const DOCK_CSS = `
-.eda-dock {
+.eda-dock, .eda-backdrop {
   --eda-bg: var(--dsw-alias-bg-layer-1, rgba(248, 250, 252, 0.94));
   --eda-bg-2: var(--dsw-alias-bg-layer-2, rgba(241, 245, 249, 0.90));
   --eda-card: var(--dsw-alias-bg-base, #ffffff);
@@ -28,6 +33,8 @@ window.__ModuleLoader__.load({
   --eda-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --eda-mono: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   --eda-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.eda-dock {
   position: relative;
   font-family: var(--eda-font);
   font-size: 12px;
@@ -41,9 +48,9 @@ window.__ModuleLoader__.load({
   display: flex;
   flex-direction: column;
   gap: 6px;
-  container-type: inline-size;
 }
-.eda-dock *, .eda-dock *::before, .eda-dock *::after { box-sizing: border-box; }
+.eda-dock *, .eda-dock *::before, .eda-dock *::after,
+.eda-backdrop *, .eda-backdrop *::before, .eda-backdrop *::after { box-sizing: border-box; }
 
 /* L0: Whisper-quiet single-line composer bar */
 .eda-l0 {
@@ -52,6 +59,7 @@ window.__ModuleLoader__.load({
   justify-content: space-between;
   gap: 6px;
   min-height: 30px;
+  container-type: inline-size;
 }
 .eda-pill {
   display: inline-flex;
@@ -174,7 +182,7 @@ window.__ModuleLoader__.load({
 
 /* L2: Dedicated Environment Center Modal */
 .eda-backdrop {
-  position: fixed; inset: 0; z-index: 9999;
+  position: fixed; inset: 0; z-index: 2147483640;
   background: rgba(15, 23, 42, 0.42);
   backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center;
@@ -456,6 +464,14 @@ window.__ModuleLoader__.load({
           document.removeEventListener("keydown", onKey);
         };
       }, [popOpen]);
+
+      // Close L2 modal on Escape
+      useEffect(() => {
+        if (!modalOpen) return undefined;
+        const onKey = (e) => { if (e.key === "Escape") setModalOpen(false); };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+      }, [modalOpen]);
 
       if (!client) return null;
 
@@ -786,17 +802,18 @@ window.__ModuleLoader__.load({
           ),
         )),
 
-        // L2: Dedicated Environment Center Modal (completely decoupled from composer)
-        modalOpen && React.createElement(
-          "div",
-          {
-            className: "eda-backdrop",
-            "data-eda-modal": "center",
-            onMouseDown: (e) => { if (e.target === e.currentTarget) setModalOpen(false); },
-          },
-          React.createElement(
+        // L2: Dedicated Environment Center Modal (portaled to document.body so composer layout/containment never clips it)
+        modalOpen && (() => {
+          const modalTree = React.createElement(
             "div",
-            { className: "eda-modal", role: "dialog", "aria-modal": "true", "aria-label": "EDA Environment Center" },
+            {
+              className: "eda-backdrop",
+              "data-eda-modal": "center",
+              onMouseDown: (e) => { if (e.target === e.currentTarget) setModalOpen(false); },
+            },
+            React.createElement(
+              "div",
+              { className: "eda-modal", role: "dialog", "aria-modal": "true", "aria-label": "EDA Environment Center" },
             React.createElement(
               "div",
               { className: "eda-modal-hd" },
@@ -1043,7 +1060,7 @@ window.__ModuleLoader__.load({
                               { style: { display: "flex", alignItems: "center", gap: 6, fontWeight: 600 } },
                               React.createElement("span", { className: `eda-dot${inst.reachable === false ? " eda-dot-err" : inst.reachable === true ? "" : " eda-dot-off"}` }),
                               React.createElement("span", null, formatInstallTitle(inst)),
-                              isF && React.createElement("span", { className: "eda-tag" }, focus.locked ? "🔒 LOCKED" : "DEFAULT"),
+                              isF && React.createElement("span", { className: "eda-tag" }, focus.locked ? "LOCKED" : "DEFAULT"),
                             ),
                             React.createElement("div", { className: "eda-muted eda-trunc" }, `${inst.connection_id}${inst.install_root ? ` · ${inst.install_root}` : ""}`),
                             sess && React.createElement("div", { className: "eda-muted" }, sess),
@@ -1080,8 +1097,12 @@ window.__ModuleLoader__.load({
                     ),
               ),
             ),
-          ),
-        ),
+            ),
+          );
+          return createPortal && typeof document !== "undefined" && document.body
+            ? createPortal(modalTree, document.body)
+            : modalTree;
+        })(),
       );
     }
 
