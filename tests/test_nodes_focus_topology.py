@@ -324,10 +324,10 @@ def test_http_topology_focus_delete_node_and_web_ui(tmp_path: Path) -> None:
         assert f_res["focus"]["connection_id"] == "eda-server-ads"
         assert f_res["focus"]["locked"] is True
 
-        # GET /ui returns built-in Environment Center HTML
+        # GET /ui returns built-in Control Console HTML
         st, html = _http_json(f"{base}/ui?token={tok}", token=tok)
         assert st == 200
-        assert "Environment Center" in html
+        assert "EDA BRIDGE // CONTROL CONSOLE" in html
 
         # Unauthorized /ui returns 401
         st_unauth, _ = _http_json(f"{base}/ui", token="wrong-token")
