@@ -166,6 +166,8 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
   }}
   .nav-name {{ font-weight: 700; color: var(--ink); font-size: 13px; }}
   .nav-meta {{ font-family: var(--mono); font-size: 11px; color: var(--ink-3); margin-top: 2px; }}
+  .nav-item > div {{ min-width: 0; flex: 1; }}
+  .nav-item .nav-meta {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 
   /* Right Flat Form Table */
   .form-panel {{
@@ -570,7 +572,7 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
     const lTag = document.getElementById("nav-last-tag");
     if (lastJob) {{
       const st = String(lastJob.state || lastJob.status || "passed").toUpperCase();
-      document.getElementById("nav-last-meta").textContent = String(lastJob.summary || lastJob.job_id || "").slice(0, 22);
+      document.getElementById("nav-last-meta").textContent = String(lastJob.summary || lastJob.job_id || "");
       lTag.textContent = st === "PASSED" ? "PASS" : st === "FAILED" ? "FAIL" : st;
       lTag.className = "kv-code " + (st === "FAILED" ? "fail" : (st === "RUNNING" || st === "QUEUED") ? "cyan" : st === "REVERTED" ? "warn" : "pass");
     }} else {{
