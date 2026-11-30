@@ -15,24 +15,60 @@ window.__ModuleLoader__.load({
     const inject = ["slots"];
 
     const DOCK_CSS = `
-.eda-dock, .eda-backdrop {
-  --eda-bg: var(--dsw-alias-bg-layer-1, rgba(248, 250, 252, 0.94));
-  --eda-bg-2: var(--dsw-alias-bg-layer-2, rgba(241, 245, 249, 0.90));
+.eda-dock {
+  --eda-bg: var(--dsw-alias-bg-layer-1, #f8fafc);
+  --eda-bg-2: var(--dsw-alias-bg-layer-2, #f1f5f9);
   --eda-card: var(--dsw-alias-bg-base, #ffffff);
-  --eda-border: var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.24));
-  --eda-border-2: var(--dsw-alias-border-l2, rgba(148, 163, 184, 0.38));
-  --eda-fg: var(--dsw-alias-label-primary, #0f172a);
+  --eda-border: var(--dsw-alias-border-l1, rgba(15, 23, 42, 0.12));
+  --eda-border-2: var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.22));
+  --eda-fg: var(--dsw-alias-label-primary, #111315);
   --eda-fg-2: var(--dsw-alias-label-secondary, #475569);
   --eda-fg-3: var(--dsw-alias-label-tertiary, #64748b);
-  --eda-hover: var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.14));
-  --eda-brand: var(--dsw-alias-button-primary-fill, #2563eb);
-  --eda-brand-h: var(--dsw-alias-button-primary-hover, #1d4ed8);
+  --eda-hover: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.06));
+  --eda-brand: #111315;
+  --eda-brand-h: #272b30;
+  --eda-accent: #0098dc;
   --eda-ok: #16a34a;
   --eda-warn: #d97706;
   --eda-err: #dc2626;
   --eda-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --eda-mono: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   --eda-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Self-contained guaranteed-opaque modal palette (never depends on #root CSS vars when portaled to body) */
+.eda-backdrop {
+  --eda-bg: #f3f4f6;
+  --eda-bg-2: #e5e7eb;
+  --eda-card: #ffffff;
+  --eda-border: #d4d8df;
+  --eda-border-2: #b8bec9;
+  --eda-fg: #111315;
+  --eda-fg-2: #374151;
+  --eda-fg-3: #6b7280;
+  --eda-hover: #eceef1;
+  --eda-brand: #111315;
+  --eda-brand-h: #272b30;
+  --eda-accent: #0098dc;
+  --eda-ok: #16a34a;
+  --eda-warn: #b45309;
+  --eda-err: #b91c1c;
+  --eda-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --eda-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace;
+  --eda-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.eda-backdrop.eda-dark {
+  --eda-bg: #181b20;
+  --eda-bg-2: #22262e;
+  --eda-card: #111317;
+  --eda-border: #2a2f38;
+  --eda-border-2: #3b4250;
+  --eda-fg: #f3f4f6;
+  --eda-fg-2: #cbd5e1;
+  --eda-fg-3: #94a3b8;
+  --eda-hover: #242933;
+  --eda-brand: #0098dc;
+  --eda-brand-h: #0284c7;
+  --eda-accent: #38bdf8;
 }
 .eda-dock {
   position: relative;
@@ -105,12 +141,12 @@ window.__ModuleLoader__.load({
 .eda-btn:hover:not(:disabled) { background: var(--eda-hover); color: var(--eda-fg); }
 .eda-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .eda-btn-icon { width: 26px; padding: 0; }
-.eda-btn-out { border-color: var(--eda-border-2); background: var(--eda-card); color: var(--eda-fg); }
-.eda-btn-pri { background: var(--eda-brand); color: #fff; border-color: var(--eda-brand); }
-.eda-btn-pri:hover:not(:disabled) { background: var(--eda-brand-h); color: #fff; }
-.eda-btn-danger { color: var(--eda-err); }
-.eda-btn-danger:hover:not(:disabled) { background: rgba(220,38,38,0.10); color: var(--eda-err); }
-.eda-btn-active { background: color-mix(in srgb, var(--eda-brand) 12%, transparent); color: var(--eda-brand); border-color: color-mix(in srgb, var(--eda-brand) 35%, transparent); }
+.eda-btn-out { border-color: var(--eda-border-2, #b8bec9); background: var(--eda-card, #ffffff); color: var(--eda-fg, #111315); }
+.eda-btn-pri { background: var(--eda-brand, #111315); color: #ffffff; border-color: var(--eda-brand, #111315); }
+.eda-btn-pri:hover:not(:disabled) { background: var(--eda-brand-h, #272b30); color: #ffffff; }
+.eda-btn-danger { color: var(--eda-err, #b91c1c); }
+.eda-btn-danger:hover:not(:disabled) { background: rgba(220,38,38,0.10); color: var(--eda-err, #b91c1c); }
+.eda-btn-active { background: color-mix(in srgb, var(--eda-brand, #111315) 12%, transparent); color: var(--eda-brand, #111315); border-color: color-mix(in srgb, var(--eda-brand, #111315) 35%, transparent); }
 
 /* Transient strips (StagingBar / PatchCard) */
 .eda-strip {
@@ -183,39 +219,45 @@ window.__ModuleLoader__.load({
 /* L2: Dedicated Environment Center Modal */
 .eda-backdrop {
   position: fixed; inset: 0; z-index: 2147483640;
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.45);
   backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center;
-  padding: 18px;
+  padding: 20px;
   font-family: var(--eda-font);
   font-size: 12.5px;
+  line-height: 1.4;
   color: var(--eda-fg);
 }
 .eda-modal {
   width: min(740px, 100%);
-  max-height: min(560px, calc(100vh - 36px));
-  background: var(--eda-card);
-  border: 1px solid var(--eda-border-2);
-  border-radius: 15px;
-  box-shadow: 0 28px 72px rgba(15, 23, 42, 0.28);
+  max-height: min(560px, calc(100vh - 40px));
+  background: var(--eda-card, #ffffff);
+  color: var(--eda-fg, #111315);
+  border: 1px solid var(--eda-border-2, #b8bec9);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.10);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .eda-modal-hd {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 12px 16px; border-bottom: 1px solid var(--eda-border); background: var(--eda-bg);
+  padding: 12px 16px; border-bottom: 1px solid var(--eda-border, #d4d8df);
+  background: var(--eda-bg, #f3f4f6);
 }
 .eda-modal-bd {
   flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr; overflow: hidden;
+  background: var(--eda-card, #ffffff);
 }
 @media (max-width: 620px) {
   .eda-modal-bd { grid-template-columns: 1fr; overflow-y: auto; }
 }
 .eda-modal-nav {
-  border-right: 1px solid var(--eda-border); background: var(--eda-bg);
-  padding: 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
+  border-right: 1px solid var(--eda-border, #d4d8df);
+  background: var(--eda-bg, #f3f4f6);
+  padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
 }
 .eda-modal-main {
   padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  background: var(--eda-card, #ffffff);
 }
 .eda-nav-btn {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -225,34 +267,34 @@ window.__ModuleLoader__.load({
 }
 .eda-nav-btn:hover { background: var(--eda-hover); }
 .eda-nav-btn.on {
-  background: var(--eda-card); border-color: var(--eda-border-2);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05); font-weight: 600;
+  background: var(--eda-card, #ffffff); border-color: var(--eda-border-2, #b8bec9);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06); font-weight: 600;
 }
 .eda-seg {
   display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px;
-  background: var(--eda-bg-2); width: fit-content;
+  background: var(--eda-bg-2, #e5e7eb); width: fit-content;
 }
 .eda-seg button {
   border: 0; background: transparent; padding: 5px 11px; border-radius: 7px;
-  font: inherit; font-weight: 600; color: var(--eda-fg-2); cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--eda-fg-2, #374151); cursor: pointer;
 }
-.eda-seg button.on { background: var(--eda-card); color: var(--eda-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.eda-seg button.on { background: var(--eda-card, #ffffff); color: var(--eda-fg, #111315); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
 .eda-inp-row { display: flex; gap: 6px; align-items: center; }
 .eda-inp {
   flex: 1; min-width: 0; height: 30px; padding: 0 10px;
-  border-radius: 8px; border: 1px solid var(--eda-border-2);
-  background: var(--eda-card); color: var(--eda-fg);
+  border-radius: 8px; border: 1px solid var(--eda-border-2, #b8bec9);
+  background: var(--eda-card, #ffffff); color: var(--eda-fg, #111315);
   font-family: var(--eda-mono); font-size: 12px; outline: none;
 }
-.eda-inp:focus { border-color: var(--eda-brand); }
+.eda-inp:focus { border-color: var(--eda-brand, #111315); }
 .eda-card {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 9px 11px; border: 1px solid var(--eda-border); border-radius: 10px;
-  background: var(--eda-bg);
+  padding: 10px 12px; border: 1px solid var(--eda-border, #d4d8df); border-radius: 10px;
+  background: var(--eda-bg, #f3f4f6);
 }
 .eda-card.sel {
-  border-color: var(--eda-brand);
-  background: color-mix(in srgb, var(--eda-brand) 8%, var(--eda-card));
+  border-color: var(--eda-brand, #111315);
+  background: color-mix(in srgb, var(--eda-brand, #111315) 8%, var(--eda-card, #ffffff));
 }
 .eda-err-strip {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
@@ -265,11 +307,34 @@ window.__ModuleLoader__.load({
 `;
 
     function injectCssOnce() {
-      if (typeof document === "undefined" || document.getElementById("eda-dock-css")) return;
-      const el = document.createElement("style");
-      el.id = "eda-dock-css";
-      el.textContent = DOCK_CSS;
-      document.head.appendChild(el);
+      if (typeof document === "undefined") return;
+      let el = document.getElementById("eda-dock-css");
+      if (!el) {
+        el = document.createElement("style");
+        el.id = "eda-dock-css";
+      }
+      if (el.textContent !== DOCK_CSS) el.textContent = DOCK_CSS;
+      if (el.parentNode !== document.head || document.head.lastElementChild !== el) {
+        document.head.appendChild(el);
+      }
+    }
+
+    function isDarkThemeHost() {
+      if (typeof document === "undefined") return false;
+      const root = document.documentElement;
+      const body = document.body;
+      const attr = `${root?.getAttribute("data-theme") || ""} ${body?.getAttribute("data-theme") || ""} ${root?.className || ""} ${body?.className || ""}`.toLowerCase();
+      if (attr.includes("dark")) return true;
+      if (attr.includes("light")) return false;
+      try {
+        const bg = getComputedStyle(body).backgroundColor || "";
+        const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (m) {
+          const lum = 0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3]);
+          return lum < 110;
+        }
+      } catch {}
+      return false;
     }
 
     function Svg({ d, size = 14 }) {
@@ -802,12 +867,13 @@ window.__ModuleLoader__.load({
           ),
         )),
 
-        // L2: Dedicated Environment Center Modal (portaled to document.body so composer layout/containment never clips it)
+        // L2: Dedicated Environment Center Modal (portaled to document.body with self-contained opaque palette)
         modalOpen && (() => {
+          const darkClass = isDarkThemeHost() ? " eda-dark" : "";
           const modalTree = React.createElement(
             "div",
             {
-              className: "eda-backdrop",
+              className: `eda-backdrop${darkClass}`,
               "data-eda-modal": "center",
               onMouseDown: (e) => { if (e.target === e.currentTarget) setModalOpen(false); },
             },
