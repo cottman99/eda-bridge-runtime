@@ -99,8 +99,9 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Execute official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining run(api, context)). Runtime automatically handles idempotency, "
-            "fingerprint drift checks, focus/lock safety, and job receipts. Use mode='live_patch' "
-            "for supervised GUI edits and mode='copy_solve' for protected copies/solves."
+            "fingerprint drift checks, focus/lock safety, and job receipts. Use mode='inspect' "
+            "for read-only extraction/queries, mode='live_patch' for supervised GUI edits, "
+            "and mode='copy_solve' for protected copies/solves."
         ),
         "inputSchema": _obj_schema(
             {
@@ -110,7 +111,7 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "minLength": 5,
                     "description": "Official Python code defining def run(api, context) -> dict.",
                 },
-                "mode": {"type": "string", "enum": ["live_patch", "copy_solve"]},
+                "mode": {"type": "string", "enum": ["inspect", "live_patch", "copy_solve"]},
                 "summary": {
                     "type": "string",
                     "minLength": 3,
@@ -754,10 +755,21 @@ class VNextControlPlane:
                             ] = str(item.get("fingerprint") or "")
                 remote_batch = data.get("staged_batch")
                 if isinstance(remote_batch, Mapping):
+                    raw_groups = remote_batch.get("groups")
+                    if isinstance(raw_groups, list):
+                        owned_groups = [
+                            g
+                            for g in raw_groups
+                            if isinstance(g, Mapping)
+                            and (normalize_eda_short(str(g.get("eda") or short)) or short) == short
+                        ]
+                        filtered_batch = {**dict(remote_batch), "groups": owned_groups}
+                    else:
+                        filtered_batch = remote_batch
                     self.staging.merge_remote_batch(
                         connection_id=spec.connection_id,
                         eda=short,
-                        remote_batch=remote_batch,
+                        remote_batch=filtered_batch,
                     )
             else:
                 view["error"] = (resp.error or {}).get("message") or resp.status
@@ -969,8 +981,9 @@ class VNextControlPlane:
         short_eda = normalize_eda_short(eda)
         if not short_eda:
             raise ValueError("eda is required")
-        if mode not in {"live_patch", "copy_solve"}:
-            raise ValueError("mode must be 'live_patch' or 'copy_solve'")
+        if mode not in {"inspect", "live_patch", "copy_solve"}:
+            raise ValueError("mode must be 'inspect', 'live_patch', or 'copy_solve'")
+        is_mutating = mode != "inspect"
         summary_clean = str(summary or "").strip()
         if not 3 <= len(summary_clean) <= 240:
             raise ValueError("summary must contain 3..240 characters")
@@ -984,7 +997,7 @@ class VNextControlPlane:
                 connection=connection,
                 node=node,
                 workspace=workspace,
-                mutating=True,
+                mutating=is_mutating,
             )
         except TargetResolutionError as exc:
             return exc.to_dict()
@@ -1001,7 +1014,7 @@ class VNextControlPlane:
         drift_warnings = self.staging.check_drift(
             live_fingerprints, connection_id=spec.connection_id
         )
-        if drift_warnings:
+        if is_mutating and drift_warnings:
             return {
                 "status": "failed",
                 "error": {
@@ -1083,10 +1096,10 @@ class VNextControlPlane:
             or focus_ws
             or active_ws
         )
-        inferred_cellview = next(
-            (str(g.get("cellview")) for g in relevant_groups if g.get("cellview")),
-            None,
+        unique_cellviews = sorted(
+            {str(g.get("cellview")).strip() for g in relevant_groups if g.get("cellview")}
         )
+        inferred_cellview = unique_cellviews[0] if len(unique_cellviews) == 1 else None
 
         job = self.jobs.create(
             idempotency_key=idempotency_key,
@@ -1122,7 +1135,7 @@ class VNextControlPlane:
             int(wait_seconds) if wait_seconds is not None else (60 if mode == "live_patch" else 30)
         )
         wire_payload: dict[str, Any] = {
-            "mutating": True,
+            "mutating": is_mutating,
             "mode": mode,
             "code": code,
             "validate_code": validate_code,
@@ -1130,6 +1143,7 @@ class VNextControlPlane:
             "patch_id": patch_id,
             "workspace": inferred_workspace,
             "cellview": inferred_cellview,
+            "cellviews": unique_cellviews,
             "staged_batch": (
                 {
                     "batch_id": batch.get("batch_id"),
@@ -1188,11 +1202,15 @@ class VNextControlPlane:
             "cellview": data.get("cellview") or inferred_cellview,
             "error": resp_dict.get("error"),
         }
+        if mode == "inspect":
+            rollback_mode = "none"
+            rollback_ready = False
         updated = self.jobs.update(
             job["job_id"],
             state=state,
             rollback_mode=rollback_mode,
             rollback_ready=rollback_ready,
+            accepted=True if mode == "inspect" else None,
             remote_job_id=str(remote_job_id) if remote_job_id else None,
             remote_patch_id=remote_patch_id,
             payload_updates=payload_updates,
@@ -1241,6 +1259,7 @@ class VNextControlPlane:
             "evidence_paths": payload_updates["evidence_paths"],
             "program_result": payload_updates["program_result"],
             "validation_result": payload_updates["validation_result"],
+            **({"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}),
             **({"error": resp_dict["error"]} if resp_dict.get("error") else {}),
         }
 
@@ -1289,6 +1308,11 @@ class VNextControlPlane:
             updated = self.jobs.update(job_id, accepted=True)
             if record.get("batch_id"):
                 self.staging.mark_consumed(record["batch_id"])
+                threading.Thread(
+                    target=self.sync_remote_staging,
+                    kwargs={"probe_timeout_seconds": 6.0},
+                    daemon=True,
+                ).start()
             self.events.publish(
                 "patch.accepted",
                 {

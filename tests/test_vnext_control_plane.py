@@ -95,7 +95,7 @@ class MockRemoteAdapter(Transport):
         if op == "vnext.run":
             self.run_calls.append(request)
             mode = request.payload["mode"]
-            if mode == "live_patch":
+            if mode in {"inspect", "live_patch"}:
                 return ResponseEnvelope(
                     request_id=request.request_id,
                     run_id=request.run_id,
@@ -105,8 +105,8 @@ class MockRemoteAdapter(Transport):
                             "state": "passed",
                             "patch_id": request.payload["patch_id"],
                             "diff_summary": "Updated M4 trace width by +2 um on RF_IN",
-                            "rollback_mode": self.rollback_mode,
-                            "rollback_ready": self.rollback_mode != "none",
+                            "rollback_mode": "none" if mode == "inspect" else self.rollback_mode,
+                            "rollback_ready": False if mode == "inspect" else (self.rollback_mode != "none"),
                             "program_result": {"updated_shapes": 2},
                             "validation_result": {"status": "passed"},
                             "workspace": request.payload.get("workspace"),
@@ -557,9 +557,29 @@ def test_phase1_remote_staging_sync_drift_and_copy_solve(tmp_path: Path) -> None
         assert done["metrics"]["s11_db_min"] == -21.4
         assert done["evidence_paths"] == ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"]
 
-        # Accept marks live patch accepted without implicit save
+        # Accept marks live patch accepted and clears active groups (no zombie items)
         acc = control.job(job_id=no_rb["job_id"], action="accept")
         assert acc["accepted"] is True
+        assert control.staging.snapshot()["groups"] == []
+
+        # Inspect mode works even while locked onto ans-display4, passes multi-cellviews cleanly, and sets rollback_mode=none
+        control.focus.set(mode="focus", connection_id="ansys-display4", locked=True)
+        control.staging.upsert_group({"eda": "ads", "connection_id": "ads-display4", "cellview": "lib:c1:layout", "note": "n1"})
+        control.staging.upsert_group({"eda": "ads", "connection_id": "ads-display4", "cellview": "lib:c2:layout", "note": "n2"})
+        insp = control.run(
+            eda="ads",
+            mode="inspect",
+            summary="Read-only multi-cellview inspect",
+            code="def run(api, context):\n    return {'ok': True}\n",
+        )
+        assert insp["status"] == "passed"
+        assert insp["rollback_mode"] == "none"
+        assert insp["rollback_ready"] is False
+        last_req = adapters["ads-display4"].run_calls[-1]
+        assert last_req.payload["mode"] == "inspect"
+        assert last_req.payload["cellview"] is None
+        assert last_req.payload["cellviews"] == ["lib:c1:layout", "lib:c2:layout"]
+        control.focus.set(mode="auto")
 
         # Cancel transitions running copy_solve job to cancelled
         solve2 = control.run(

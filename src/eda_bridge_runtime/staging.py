@@ -225,9 +225,7 @@ class StagingStore:
         for idx, item in enumerate(self._batch["groups"]):
             item["label"] = _default_label(idx)
 
-    def upsert_group(self, data: Mapping[str, Any]) -> dict[str, Any]:
-        if not isinstance(data, Mapping):
-            raise ValueError("group payload must be an object")
+    def _upsert_group_locked(self, data: Mapping[str, Any]) -> dict[str, Any]:
         eda = normalize_eda_short(str(data.get("eda") or "ads"))
         workspace = str(data.get("workspace") or "").strip()
         cellview = str(data.get("cellview") or "").strip()
@@ -239,77 +237,83 @@ class StagingStore:
         bbox_uu = _normalize_bbox(data.get("bbox_uu"))
         context_token = str(data.get("context_token") or "").strip() or None
 
+        if self._batch.get("state") == "consumed":
+            self._batch_seq += 1
+            self._group_seq = 0
+            self._batch = self._fresh_batch()
+
+        groups: list[dict[str, Any]] = self._batch["groups"]
+        requested_id = str(data.get("group_id") or "").strip()
+        existing_index = None
+        if requested_id:
+            for idx, item in enumerate(groups):
+                if item.get("group_id") == requested_id:
+                    existing_index = idx
+                    break
+        if existing_index is None and origin_group_id:
+            for idx, item in enumerate(groups):
+                if (
+                    item.get("origin_group_id") == origin_group_id
+                    and item.get("connection_id") == connection_id
+                ):
+                    existing_index = idx
+                    break
+
+        now = utc_now()
+        if existing_index is not None:
+            prior = groups[existing_index]
+            group_id = prior["group_id"]
+            label = str(
+                data.get("label") or prior.get("label") or _default_label(existing_index)
+            )
+            created_at = prior.get("created_at") or now
+        else:
+            self._group_seq += 1
+            group_id = requested_id or f"G{self._group_seq}"
+            label = str(data.get("label") or _default_label(len(groups)))
+            created_at = now
+
+        record: dict[str, Any] = {
+            "group_id": group_id,
+            "label": label,
+            "eda": eda,
+            "connection_id": connection_id,
+            "workspace": workspace,
+            "cellview": cellview,
+            "cellview_fingerprint": fingerprint,
+            "selection": selection,
+            "bbox_uu": bbox_uu,
+            "note": note,
+            "created_at": created_at,
+            "updated_at": now,
+        }
+        if origin_group_id:
+            record["origin_group_id"] = origin_group_id
+        if data.get("origin_updated_at"):
+            record["origin_updated_at"] = str(data.get("origin_updated_at"))
+        if context_token:
+            record["context_token"] = context_token
+
+        if existing_index is not None:
+            groups[existing_index] = record
+        else:
+            groups.append(record)
+
+        self._renumber_labels_locked()
+        if data.get("global_note") is not None:
+            self._batch["global_note"] = str(data.get("global_note") or "").strip()
+        if self._batch["state"] == "dispatched":
+            # New edits reopen the batch for dispatch unless explicitly dispatched again.
+            self._batch["state"] = "collecting"
+            self._batch["dispatched_at"] = None
+        self._batch["updated_at"] = now
+        return record
+
+    def upsert_group(self, data: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise ValueError("group payload must be an object")
         with self._lock:
-            if self._batch.get("state") == "consumed":
-                self._batch_seq += 1
-                self._group_seq = 0
-                self._batch = self._fresh_batch()
-
-            groups: list[dict[str, Any]] = self._batch["groups"]
-            requested_id = str(data.get("group_id") or "").strip()
-            existing_index = None
-            if requested_id:
-                for idx, item in enumerate(groups):
-                    if item.get("group_id") == requested_id:
-                        existing_index = idx
-                        break
-            if existing_index is None and origin_group_id:
-                for idx, item in enumerate(groups):
-                    if (
-                        item.get("origin_group_id") == origin_group_id
-                        and item.get("connection_id") == connection_id
-                    ):
-                        existing_index = idx
-                        break
-
-            now = utc_now()
-            if existing_index is not None:
-                prior = groups[existing_index]
-                group_id = prior["group_id"]
-                label = str(
-                    data.get("label") or prior.get("label") or _default_label(existing_index)
-                )
-                created_at = prior.get("created_at") or now
-            else:
-                self._group_seq += 1
-                group_id = requested_id or f"G{self._group_seq}"
-                label = str(data.get("label") or _default_label(len(groups)))
-                created_at = now
-
-            record: dict[str, Any] = {
-                "group_id": group_id,
-                "label": label,
-                "eda": eda,
-                "connection_id": connection_id,
-                "workspace": workspace,
-                "cellview": cellview,
-                "cellview_fingerprint": fingerprint,
-                "selection": selection,
-                "bbox_uu": bbox_uu,
-                "note": note,
-                "created_at": created_at,
-                "updated_at": now,
-            }
-            if origin_group_id:
-                record["origin_group_id"] = origin_group_id
-            if data.get("origin_updated_at"):
-                record["origin_updated_at"] = str(data.get("origin_updated_at"))
-            if context_token:
-                record["context_token"] = context_token
-
-            if existing_index is not None:
-                groups[existing_index] = record
-            else:
-                groups.append(record)
-
-            self._renumber_labels_locked()
-            if data.get("global_note") is not None:
-                self._batch["global_note"] = str(data.get("global_note") or "").strip()
-            if self._batch["state"] == "dispatched":
-                # New edits reopen the batch for dispatch unless explicitly dispatched again.
-                self._batch["state"] = "collecting"
-                self._batch["dispatched_at"] = None
-            self._batch["updated_at"] = now
+            record = self._upsert_group_locked(data)
             self._save()
             snapshot = copy.deepcopy(self._batch)
 
@@ -328,23 +332,28 @@ class StagingStore:
         self.events.publish("staging.updated", {"action": "global_note", "batch": snapshot})
         return snapshot
 
+    def _delete_group_locked(self, group_id: str) -> bool:
+        remaining: list[dict[str, Any]] = []
+        removed = False
+        for item in self._batch["groups"]:
+            if item.get("group_id") == group_id:
+                removed = True
+                if item.get("connection_id") and item.get("origin_group_id"):
+                    self._dismissed_origins.add(
+                        (str(item["connection_id"]), str(item["origin_group_id"]))
+                    )
+            else:
+                remaining.append(item)
+        if removed:
+            self._batch["groups"] = remaining
+            self._renumber_labels_locked()
+            self._batch["updated_at"] = utc_now()
+        return removed
+
     def delete_group(self, group_id: str) -> tuple[bool, dict[str, Any]]:
         with self._lock:
-            remaining: list[dict[str, Any]] = []
-            removed = False
-            for item in self._batch["groups"]:
-                if item.get("group_id") == group_id:
-                    removed = True
-                    if item.get("connection_id") and item.get("origin_group_id"):
-                        self._dismissed_origins.add(
-                            (str(item["connection_id"]), str(item["origin_group_id"]))
-                        )
-                else:
-                    remaining.append(item)
-            self._batch["groups"] = remaining
+            removed = self._delete_group_locked(group_id)
             if removed:
-                self._renumber_labels_locked()
-                self._batch["updated_at"] = utc_now()
                 self._save()
             snapshot = copy.deepcopy(self._batch)
         if removed:
@@ -393,8 +402,9 @@ class StagingStore:
                     self._dismissed_origins.add(
                         (str(item["connection_id"]), str(item["origin_group_id"]))
                     )
-            self._batch["state"] = "consumed"
-            self._batch["updated_at"] = utc_now()
+            self._batch_seq += 1
+            self._group_seq = 0
+            self._batch = self._fresh_batch()
             self._save()
             snapshot = copy.deepcopy(self._batch)
         self.events.publish("staging.updated", {"action": "consumed", "batch": snapshot})
@@ -407,12 +417,14 @@ class StagingStore:
         eda: str,
         remote_batch: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """Synchronize groups staged on a remote EDA host into the local queue."""
+        """Atomically synchronize groups staged on a remote EDA host into the local queue."""
         remote_groups = remote_batch.get("groups") or []
         if not isinstance(remote_groups, list):
             return {"changed": False, "dispatched": False, "batch": self.snapshot()}
 
         changed = False
+        dispatched = False
+        snapshot: dict[str, Any]
         with self._lock:
             existing_by_origin = {
                 item.get("origin_group_id"): item
@@ -456,7 +468,7 @@ class StagingStore:
                 payload.pop("label", None)
                 if prior is not None:
                     payload["group_id"] = prior["group_id"]
-                self.upsert_group(payload)
+                self._upsert_group_locked(payload)
                 changed = True
 
             # Bidirectional delete: remove local items whose remote origin was deleted/cleared
@@ -468,19 +480,22 @@ class StagingStore:
                 and item.get("origin_group_id") not in seen_remote_origins
             ]
             for gid in stale_ids:
-                self.delete_group(gid)
-                changed = True
+                if self._delete_group_locked(gid):
+                    changed = True
 
             # Release dismissed origins that no longer exist remotely.
+            prev_dismissed = len(self._dismissed_origins)
             self._dismissed_origins = {
                 pair
                 for pair in self._dismissed_origins
                 if pair[0] != connection_id or pair[1] in seen_remote_origins
             }
+            dismissed_changed = len(self._dismissed_origins) != prev_dismissed
 
             remote_note = str(remote_batch.get("global_note") or "").strip()
             if remote_note and remote_note != self._batch.get("global_note"):
-                self.set_global_note(remote_note)
+                self._batch["global_note"] = remote_note
+                self._batch["updated_at"] = utc_now()
                 changed = True
 
             should_dispatch = (
@@ -488,11 +503,23 @@ class StagingStore:
                 and self._batch["groups"]
                 and self._batch.get("state") != "dispatched"
             )
-        dispatched = False
-        if should_dispatch:
-            self.dispatch()
-            dispatched = True
-        return {"changed": changed, "dispatched": dispatched, "batch": self.snapshot()}
+            if should_dispatch:
+                now = utc_now()
+                self._batch["state"] = "dispatched"
+                self._batch["dispatched_at"] = now
+                self._batch["updated_at"] = now
+                dispatched = True
+
+            if changed or dispatched or dismissed_changed:
+                self._renumber_labels_locked()
+                self._save()
+            snapshot = copy.deepcopy(self._batch)
+
+        if dispatched:
+            self.events.publish("staging.dispatched", {"batch": snapshot})
+        elif changed:
+            self.events.publish("staging.updated", {"action": "sync_remote", "batch": snapshot})
+        return {"changed": changed, "dispatched": dispatched, "batch": snapshot}
 
     def check_drift(
         self,

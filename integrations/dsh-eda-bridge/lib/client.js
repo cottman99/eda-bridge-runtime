@@ -306,6 +306,176 @@ window.__ModuleLoader__.load({
 @keyframes eda-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 `;
 
+    const MODAL_SHADOW_CSS = `
+:host { all: initial; }
+.eda-backdrop {
+  --eda-bg: #f3f4f6;
+  --eda-bg-2: #e5e7eb;
+  --eda-card: #ffffff;
+  --eda-border: #d4d8df;
+  --eda-border-2: #b8bec9;
+  --eda-fg: #111315;
+  --eda-fg-2: #374151;
+  --eda-fg-3: #6b7280;
+  --eda-hover: #eceef1;
+  --eda-brand: #111315;
+  --eda-brand-h: #272b30;
+  --eda-accent: #0098dc;
+  --eda-ok: #16a34a;
+  --eda-warn: #b45309;
+  --eda-err: #b91c1c;
+  --eda-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --eda-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace;
+  --eda-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  position: fixed; inset: 0; z-index: 2147483640;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  font-family: var(--eda-font);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--eda-fg);
+}
+.eda-backdrop.eda-dark {
+  --eda-bg: #181b20;
+  --eda-bg-2: #22262e;
+  --eda-card: #111317;
+  --eda-border: #2a2f38;
+  --eda-border-2: #3b4250;
+  --eda-fg: #f3f4f6;
+  --eda-fg-2: #cbd5e1;
+  --eda-fg-3: #94a3b8;
+  --eda-hover: #242933;
+  --eda-brand: #0098dc;
+  --eda-brand-h: #0284c7;
+  --eda-accent: #38bdf8;
+}
+.eda-backdrop *, .eda-backdrop *::before, .eda-backdrop *::after { box-sizing: border-box; }
+.eda-dot { width: 6px; height: 6px; border-radius: 999px; flex: 0 0 auto; background: var(--eda-ok); }
+.eda-dot-off { background: var(--eda-fg-3); opacity: 0.55; }
+.eda-dot-warn { background: var(--eda-warn); }
+.eda-dot-err { background: var(--eda-err); }
+.eda-trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.eda-muted { color: var(--eda-fg-3); font-family: var(--eda-mono); font-size: 11px; }
+.eda-tag { font-family: var(--eda-mono); font-size: 10.5px; color: var(--eda-fg-3); }
+.eda-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 9px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--eda-fg-2); font: inherit; font-weight: 500; white-space: nowrap;
+  text-decoration: none; cursor: pointer;
+  transition: background 140ms var(--eda-ease), color 140ms var(--eda-ease), border-color 140ms var(--eda-ease);
+}
+.eda-btn:hover:not(:disabled) { background: var(--eda-hover); color: var(--eda-fg); }
+.eda-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.eda-btn-icon { width: 26px; padding: 0; }
+.eda-btn-out { border-color: var(--eda-border-2); background: var(--eda-card); color: var(--eda-fg); }
+.eda-btn-pri { background: var(--eda-brand); color: #ffffff; border-color: var(--eda-brand); }
+.eda-btn-pri:hover:not(:disabled) { background: var(--eda-brand-h); color: #ffffff; }
+.eda-btn-danger { color: var(--eda-err); }
+.eda-btn-danger:hover:not(:disabled) { background: rgba(220,38,38,0.10); color: var(--eda-err); }
+.eda-modal {
+  width: min(740px, 100%);
+  max-height: min(560px, calc(100vh - 40px));
+  background: var(--eda-card);
+  color: var(--eda-fg);
+  border: 1px solid var(--eda-border-2);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.10);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.eda-modal-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--eda-border); background: var(--eda-bg);
+}
+.eda-modal-bd {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr; overflow: hidden;
+  background: var(--eda-card);
+}
+@media (max-width: 620px) { .eda-modal-bd { grid-template-columns: 1fr; overflow-y: auto; } }
+.eda-modal-nav {
+  border-right: 1px solid var(--eda-border); background: var(--eda-bg);
+  padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
+}
+.eda-modal-main {
+  padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  background: var(--eda-card);
+}
+.eda-nav-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; padding: 8px 9px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--eda-fg); font: inherit; text-align: left; cursor: pointer;
+}
+.eda-nav-btn:hover { background: var(--eda-hover); }
+.eda-nav-btn.on {
+  background: var(--eda-card); border-color: var(--eda-border-2);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06); font-weight: 600;
+}
+.eda-seg {
+  display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px;
+  background: var(--eda-bg-2); width: fit-content;
+}
+.eda-seg button {
+  border: 0; background: transparent; padding: 5px 11px; border-radius: 7px;
+  font: inherit; font-weight: 600; color: var(--eda-fg-2); cursor: pointer;
+}
+.eda-seg button.on { background: var(--eda-card); color: var(--eda-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.eda-inp-row { display: flex; gap: 6px; align-items: center; }
+.eda-inp {
+  flex: 1; min-width: 0; height: 30px; padding: 0 10px;
+  border-radius: 8px; border: 1px solid var(--eda-border-2);
+  background: var(--eda-card); color: var(--eda-fg);
+  font-family: var(--eda-mono); font-size: 12px; outline: none;
+}
+.eda-inp:focus { border-color: var(--eda-brand); }
+.eda-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--eda-border); border-radius: 10px;
+  background: var(--eda-bg); color: var(--eda-fg);
+}
+.eda-card.sel {
+  border-color: var(--eda-brand);
+  background: color-mix(in srgb, var(--eda-brand) 8%, var(--eda-card));
+}
+.eda-err-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 9px;
+  background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.28);
+  color: var(--eda-err); font-size: 11.5px;
+}
+@media (max-width: 440px) { .eda-hide-sm { display: none; } }
+`;
+
+    function getModalShadowMount() {
+      if (typeof document === "undefined" || !document.body) return null;
+      let host = document.getElementById("eda-bridge-modal-host");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "eda-bridge-modal-host";
+        document.body.appendChild(host);
+      }
+      if (typeof host.attachShadow === "function") {
+        const root = host.shadowRoot || host.attachShadow({ mode: "open" });
+        let styleEl = root.getElementById("eda-modal-shadow-css");
+        if (!styleEl) {
+          styleEl = document.createElement("style");
+          styleEl.id = "eda-modal-shadow-css";
+          root.appendChild(styleEl);
+        }
+        if (styleEl.textContent !== MODAL_SHADOW_CSS) styleEl.textContent = MODAL_SHADOW_CSS;
+        let mount = root.querySelector(".eda-shadow-mount");
+        if (!mount) {
+          mount = document.createElement("div");
+          mount.className = "eda-shadow-mount";
+          root.appendChild(mount);
+        }
+        return mount;
+      }
+      return host;
+    }
+
     function injectCssOnce() {
       if (typeof document === "undefined") return;
       let el = document.getElementById("eda-dock-css");
@@ -403,10 +573,11 @@ window.__ModuleLoader__.load({
         clearStaging: () => req("/v1/staging", { method: "DELETE" }),
         dispatchBatch: () => req("/v1/staging/dispatch", { method: "POST", body: "{}" }),
         jobAction: (jid, action) => req(`/v1/jobs/${encodeURIComponent(jid)}/action`, { method: "POST", body: JSON.stringify({ action }) }),
-        subscribe(onEv) {
+        subscribe(onEv, onError) {
           const es = new EventSource(`${base}/v1/events?token=${encodeURIComponent(token)}`);
           const bind = (name) => es.addEventListener(name, (e) => { try { onEv(name, JSON.parse(e.data)); } catch {} });
           ["snapshot", "topology.updated", "focus.updated", "targets.updated", "staging.updated", "staging.dispatched", "job.progress", "job.done", "job.accepted", "job.rolled_back"].forEach(bind);
+          if (typeof onError === "function") es.onerror = () => onError();
           return () => es.close();
         },
       };
@@ -487,11 +658,25 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true; };
       }, []);
 
-      // Initial hydration + live SSE subscription
+      // Initial hydration + live SSE subscription (with dynamic /api/eda-bridge/info self-healing)
       useEffect(() => {
         if (!client) return undefined;
         let active = true;
-        client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => {});
+        let lastCheck = 0;
+        const maybeRefreshEndpoint = async () => {
+          const now = Date.now();
+          if (now - lastCheck < 2000 || !active) return;
+          lastCheck = now;
+          try {
+            const r = await fetch("/api/eda-bridge/info", { cache: "no-store" });
+            if (!r.ok || !active) return;
+            const info = await r.json();
+            if (info?.api_url && info?.token && (info.api_url !== client.apiUrl || info.token !== client.token)) {
+              setClient(createBrowserClient(info.api_url, info.token));
+            }
+          } catch {}
+        };
+        client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => void maybeRefreshEndpoint());
         client.fetchStaging().then((b) => active && setBatch(b)).catch(() => {});
         client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
         const unsub = client.subscribe((ev, data) => {
@@ -511,7 +696,7 @@ window.__ModuleLoader__.load({
           } else {
             client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
           }
-        });
+        }, () => void maybeRefreshEndpoint());
         return () => { active = false; unsub(); };
       }, [client]);
 
@@ -549,7 +734,7 @@ window.__ModuleLoader__.load({
         : null;
       const otherCount = Math.max(0, allInstalls.length - (focusedInst ? 1 : 0));
 
-      const hasGroups = Boolean(batch && Array.isArray(batch.groups) && batch.groups.length > 0);
+      const hasGroups = Boolean(batch && batch.state !== "consumed" && Array.isArray(batch.groups) && batch.groups.length > 0);
       const activeJobs = (jobs || []).filter((j) => j.state === "running" || (j.mode === "live_patch" && !j.accepted && !j.rolled_back));
 
       async function handleRefresh() {
@@ -1165,8 +1350,9 @@ window.__ModuleLoader__.load({
             ),
             ),
           );
-          return createPortal && typeof document !== "undefined" && document.body
-            ? createPortal(modalTree, document.body)
+          const shadowMount = getModalShadowMount();
+          return createPortal && shadowMount
+            ? createPortal(modalTree, shadowMount)
             : modalTree;
         })(),
       );

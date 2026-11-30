@@ -83,44 +83,89 @@ async function startManagedRuntime(config = {}, timeoutMs = 15000) {
   return { info, process: child, stop: () => { if (!child.killed) child.kill(); } };
 }
 
-function createApiClient(apiUrl, token) {
-  const base = apiUrl.replace(/\/+$/, "");
+function createApiClient(getInfo, refreshInfo) {
   let mcpSessionId = null;
   let rpcSeq = 1;
-  const req = async (p, init = {}) => {
+  const currentBase = () => String(getInfo()?.api_url || "").replace(/\/+$/, "");
+  const currentToken = () => String(getInfo()?.token || "");
+
+  const req = async (p, init = {}, retried = false) => {
+    const base = currentBase();
+    const token = currentToken();
     const headers = { Authorization: `Bearer ${token}`, ...(init.headers || {}) };
     if (init.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-    const resp = await fetch(`${base}${p}`, { ...init, headers });
-    const text = await resp.text();
-    const parsed = text ? JSON.parse(text) : {};
-    if (!resp.ok) throw new Error(String(parsed?.error?.message || parsed?.error || `HTTP ${resp.status}`));
-    return parsed;
+    try {
+      const resp = await fetch(`${base}${p}`, { ...init, headers });
+      if ((resp.status === 401 || resp.status === 403) && !retried && typeof refreshInfo === "function") {
+        await refreshInfo();
+        return req(p, init, true);
+      }
+      const text = await resp.text();
+      const parsed = text ? JSON.parse(text) : {};
+      if (!resp.ok) throw new Error(String(parsed?.error?.message || parsed?.error || `HTTP ${resp.status}`));
+      return parsed;
+    } catch (err) {
+      if (!retried && typeof refreshInfo === "function" && await refreshInfo()) {
+        return req(p, init, true);
+      }
+      throw err;
+    }
   };
+
+  const rawMcpFetch = async (method, params = {}) => {
+    const base = currentBase();
+    const token = currentToken();
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    if (mcpSessionId) headers["Mcp-Session-Id"] = mcpSessionId;
+    const resp = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: rpcSeq++, method, params }),
+    });
+    const sid = resp.headers.get("mcp-session-id");
+    if (sid) mcpSessionId = sid;
+    const payload = await resp.json();
+    return { resp, payload };
+  };
+
   return {
-    apiUrl: base,
-    token,
+    get apiUrl() { return currentBase(); },
+    get token() { return currentToken(); },
     fetchTargets: () => req("/v1/targets"),
     fetchTopology: (refresh = false) => req(`/v1/topology${refresh ? "?refresh=1" : ""}`),
+    fetchStaging: () => req("/v1/staging"),
     fetchJobs: (limit = 15) => req(`/v1/jobs?limit=${limit}`),
-    async mcpRequest(method, params = {}) {
-      const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-      if (mcpSessionId) headers["Mcp-Session-Id"] = mcpSessionId;
-      const resp = await fetch(`${base}/mcp`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ jsonrpc: "2.0", id: rpcSeq++, method, params }),
-      });
-      const sid = resp.headers.get("mcp-session-id");
-      if (sid) mcpSessionId = sid;
-      const payload = await resp.json();
-      if (!resp.ok || payload.error) throw new Error(String(payload?.error?.message || `MCP HTTP ${resp.status}`));
-      return payload.result ?? {};
+    async mcpRequest(method, params = {}, retried = false) {
+      try {
+        const { resp, payload } = await rawMcpFetch(method, params);
+        if ((resp.status === 401 || resp.status === 404 || payload?.error) && !retried) {
+          const msg = String(payload?.error?.message || "");
+          if (resp.status === 401 || resp.status === 404 || /session|unauthorized/i.test(msg)) {
+            mcpSessionId = null;
+            if (resp.status === 401 && typeof refreshInfo === "function") await refreshInfo();
+            if (method !== "initialize") await rawMcpFetch("initialize", { protocolVersion: "2025-11-25" });
+            return this.mcpRequest(method, params, true);
+          }
+        }
+        if (!resp.ok || payload.error) throw new Error(String(payload?.error?.message || `MCP HTTP ${resp.status}`));
+        return payload.result ?? {};
+      } catch (err) {
+        if (!retried && typeof refreshInfo === "function" && await refreshInfo()) {
+          mcpSessionId = null;
+          if (method !== "initialize") await rawMcpFetch("initialize", { protocolVersion: "2025-11-25" }).catch(() => {});
+          return this.mcpRequest(method, params, true);
+        }
+        throw err;
+      }
     },
     subscribeEvents(onEvent, onError) {
       const controller = new AbortController();
       (async () => {
         while (!controller.signal.aborted) {
           try {
+            if (typeof refreshInfo === "function") await refreshInfo().catch(() => null);
+            const base = currentBase();
+            const token = currentToken();
             const resp = await fetch(`${base}/v1/events?token=${encodeURIComponent(token)}`, {
               headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
               signal: controller.signal,
@@ -187,7 +232,7 @@ function formatTurnContext(batch, jobs, topology, focus) {
       lines.push(`- node=${node.node_id} (${node.kind}${node.host ? `:${node.host}` : ""}): ${instText}`);
     }
   }
-  if (batch && Array.isArray(batch.groups) && batch.groups.length > 0) {
+  if (batch && batch.state !== "consumed" && Array.isArray(batch.groups) && batch.groups.length > 0) {
     lines.push(`[EDA Staged Batch ${batch.batch_id} | state=${batch.state}]`);
     for (const g of batch.groups) {
       const ids = (g.selection || []).slice(0, 6).map((s) => s.id || s.name || s.type).join(",");
@@ -204,10 +249,10 @@ function formatTurnContext(batch, jobs, topology, focus) {
 
 export async function apply(ctx, config = {}) {
   let managed = null;
-  let serverInfo =
-    config.apiUrl && config.token
-      ? { host: "127.0.0.1", port: Number(new URL(config.apiUrl).port || 80), api_url: config.apiUrl, mcp_url: `${config.apiUrl.replace(/\/+$/, "")}/mcp`, sse_url: `${config.apiUrl.replace(/\/+$/, "")}/v1/events`, token: config.token }
-      : await discoverLocalServer(config.serverStatePath, config.runtimeHome);
+  const staticEndpoint = Boolean(config.apiUrl && config.token);
+  let serverInfo = staticEndpoint
+    ? { host: "127.0.0.1", port: Number(new URL(config.apiUrl).port || 80), api_url: config.apiUrl, mcp_url: `${config.apiUrl.replace(/\/+$/, "")}/mcp`, sse_url: `${config.apiUrl.replace(/\/+$/, "")}/v1/events`, token: config.token }
+    : await discoverLocalServer(config.serverStatePath, config.runtimeHome);
 
   if (!serverInfo && config.autoStartRuntime !== false) {
     managed = await startManagedRuntime(config);
@@ -217,20 +262,29 @@ export async function apply(ctx, config = {}) {
 
   let latestBatch = null, latestJobs = [], latestTargets = [], latestTopology = null, latestFocus = null;
   const registeredTools = [];
-  const client = serverInfo ? createApiClient(serverInfo.api_url, serverInfo.token) : null;
+  const refreshServerInfo = async () => {
+    if (staticEndpoint) return false;
+    const fresh = await discoverLocalServer(config.serverStatePath, config.runtimeHome);
+    if (!fresh) return false;
+    const changed = fresh.api_url !== serverInfo?.api_url || fresh.token !== serverInfo?.token;
+    serverInfo = fresh;
+    return changed;
+  };
+  const client = serverInfo ? createApiClient(() => serverInfo, refreshServerInfo) : null;
 
   if (managed && typeof ctx.effect === "function") {
     ctx.effect(() => () => managed.stop(), "eda-runtime-supervisor");
   }
   if (!client || !serverInfo) return;
 
-  // 1. Expose live runtime endpoint to browser client (same-origin, zero static config).
+  // 1. Expose live runtime endpoint to browser client (refreshing dynamically on runtime restart).
   if (typeof ctx.inject === "function") {
     ctx.inject(["webServer"], (inner) => {
       const dispose = inner.webServer.register({
         kind: "exact",
         path: "/api/eda-bridge/info",
-        handler(_req, res) {
+        async handler(_req, res) {
+          await refreshServerInfo().catch(() => null);
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
           res.end(JSON.stringify({ api_url: serverInfo.api_url, token: serverInfo.token }));
         },
@@ -238,7 +292,7 @@ export async function apply(ctx, config = {}) {
       if (typeof dispose === "function") inner.effect(() => dispose, "eda-bridge-webserver-info");
     });
 
-    // 2. Inject live Node topology, Soft/Locked Focus, and staged A/B annotations into DeepSeek system prompt.
+    // 2. Inject live Node topology, Soft/Locked Focus, and staged annotations into DeepSeek system prompt.
     ctx.inject(["systemPrompt"], (inner) => {
       inner.systemPrompt.section({
         name: "eda-bridge",
@@ -286,6 +340,9 @@ export async function apply(ctx, config = {}) {
             const errText = Array.isArray(res.content) ? res.content.map((c) => c?.text || "").join("\n") : `Tool ${rawName} failed`;
             throw new Error(errText || `Tool ${rawName} failed`);
           }
+          if (rawName === "eda.context" && res.structuredContent?.staged_batch) {
+            latestBatch = res.structuredContent.staged_batch;
+          }
           return {
             content: Array.isArray(res.content) ? res.content : [{ type: "text", text: JSON.stringify(res.structuredContent ?? res) }],
             ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
@@ -298,6 +355,7 @@ export async function apply(ctx, config = {}) {
 
   latestTopology = await client.fetchTopology(false).catch(() => null);
   latestFocus = latestTopology?.focus ?? null;
+  latestBatch = await client.fetchStaging().catch(() => null);
   latestTargets = (await client.fetchTargets().catch(() => ({ targets: [] }))).targets;
 
   const startSub = () =>

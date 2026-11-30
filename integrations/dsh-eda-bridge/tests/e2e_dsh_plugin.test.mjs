@@ -195,8 +195,8 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     const turnCtx = { systemHints: [] };
     for (const fn of beforeTurnListeners) fn(turnCtx);
     assert.equal(turnCtx.systemHints.length, 1);
-    assert.match(turnCtx.systemHints[0], /A组/);
-    assert.match(turnCtx.systemHints[0], /B组/);
+    assert.match(turnCtx.systemHints[0], /#1/);
+    assert.match(turnCtx.systemHints[0], /#2/);
     assert.ok(formatTurnContextInjection(null, []) === null);
   } finally {
     for (const d of disposers) d();
