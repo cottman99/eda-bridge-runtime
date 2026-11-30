@@ -561,7 +561,7 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
     qNav.classList.toggle("active", view === "queue");
     qNav.onclick = () => {{ view = "queue"; render(); }};
     const qState = String(staging?.state || "collecting");
-    document.getElementById("nav-queue-meta").textContent = String(groups.length).padStart(2, "0") + " GROUPS";
+    document.getElementById("nav-queue-meta").textContent = String(groups.length).padStart(2, "0") + " ITEMS";
     const qTag = document.getElementById("nav-queue-tag");
     qTag.textContent = groups.length ? (qState === "dispatched" ? "SENT" : "STAGED") : "IDLE";
     qTag.className = "kv-code " + (groups.length ? (qState === "dispatched" ? "cyan" : "warn") : "");
@@ -603,7 +603,7 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
             <div class="f-row ${{sent ? "state-active" : "state-staged"}}">
               <div class="f-main">
                 <div class="f-label">
-                  <span class="kv-code ${{sent ? "cyan" : "warn"}}">${{esc(g.label || "A组")}}</span>
+                  <span class="kv-code ${{sent ? "cyan" : "warn"}}">${{esc(g.label || "#1")}}</span>
                   <span>${{esc(g.cellview || "design")}}</span>
                   <span class="nav-meta">[${{esc(sel)}}]</span>
                 </div>

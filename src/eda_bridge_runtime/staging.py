@@ -50,9 +50,7 @@ def eda_vendor_name(value: str | None) -> str | None:
 
 
 def _default_label(index: int) -> str:
-    if 0 <= index < 26:
-        return f"{chr(ord('A') + index)}组"
-    return f"G{index + 1}组"
+    return f"#{index + 1}"
 
 
 def _batch_id(seq: int) -> str:

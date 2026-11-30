@@ -291,7 +291,7 @@ def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
             },
         )
         assert s1 == 200
-        assert g1["group"]["label"] == "A组"
+        assert g1["group"]["label"] == "#1"
 
         s2, _, g2 = _http_json(
             f"{info['api_url']}/v1/staging/groups",
@@ -308,7 +308,7 @@ def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
             },
         )
         assert s2 == 200
-        assert g2["group"]["label"] == "B组"
+        assert g2["group"]["label"] == "#2"
 
         # 3. Dispatch batch
         sd, _, disp = _http_json(
