@@ -213,6 +213,18 @@ class StagingStore:
         with self._lock:
             return copy.deepcopy(self._batch)
 
+    def dismissed_origin_ids(self, connection_id: str) -> list[str]:
+        with self._lock:
+            return sorted(
+                origin_id
+                for cid, origin_id in self._dismissed_origins
+                if cid == connection_id
+            )
+
+    def _renumber_labels_locked(self) -> None:
+        for idx, item in enumerate(self._batch["groups"]):
+            item["label"] = _default_label(idx)
+
     def upsert_group(self, data: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(data, Mapping):
             raise ValueError("group payload must be an object")
@@ -290,6 +302,7 @@ class StagingStore:
             else:
                 groups.append(record)
 
+            self._renumber_labels_locked()
             if data.get("global_note") is not None:
                 self._batch["global_note"] = str(data.get("global_note") or "").strip()
             if self._batch["state"] == "dispatched":
@@ -330,6 +343,7 @@ class StagingStore:
                     remaining.append(item)
             self._batch["groups"] = remaining
             if removed:
+                self._renumber_labels_locked()
                 self._batch["updated_at"] = utc_now()
                 self._save()
             snapshot = copy.deepcopy(self._batch)
@@ -415,17 +429,18 @@ class StagingStore:
                 seen_remote_origins.add(origin_id)
                 if (connection_id, origin_id) in self._dismissed_origins:
                     continue
+                sel_len = len(raw.get("selection") or [])
                 remote_stamp = str(
                     raw.get("updated_at")
                     or raw.get("created_at")
-                    or f"{raw.get('label', '')}|{raw.get('note', '')}|{len(raw.get('selection') or [])}"
+                    or f"{raw.get('label', '')}|{raw.get('note', '')}|{sel_len}"
                 )
                 prior = existing_by_origin.get(origin_id)
                 if prior is not None and (
                     prior.get("origin_updated_at") == remote_stamp
                     or (
                         prior.get("note") == str(raw.get("note") or "").strip()
-                        and prior.get("label") == str(raw.get("label") or prior.get("label") or "")
+                        and prior.get("cellview") == str(raw.get("cellview") or "").strip()
                         and len(prior.get("selection") or []) == len(raw.get("selection") or [])
                     )
                 ):
@@ -438,6 +453,7 @@ class StagingStore:
                     "origin_updated_at": remote_stamp,
                 }
                 payload.pop("group_id", None)
+                payload.pop("label", None)
                 if prior is not None:
                     payload["group_id"] = prior["group_id"]
                 self.upsert_group(payload)
@@ -455,7 +471,7 @@ class StagingStore:
                 self.delete_group(gid)
                 changed = True
 
-            # Also release dismissed origins that no longer exist remotely so future clears stay clean
+            # Release dismissed origins that no longer exist remotely.
             self._dismissed_origins = {
                 pair
                 for pair in self._dismissed_origins

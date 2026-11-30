@@ -625,6 +625,11 @@ class VNextHTTPServer:
                         return
                     if path == "/v1/staging":
                         batch = outer.control.staging.clear()
+                        threading.Thread(
+                            target=outer.control.sync_remote_staging,
+                            kwargs={"probe_timeout_seconds": 6.0},
+                            daemon=True,
+                        ).start()
                         self._send_json(200, {"status": "cleared", "batch": batch})
                         return
                     if path.startswith("/v1/staging/groups/"):
@@ -632,6 +637,12 @@ class VNextHTTPServer:
                             "/"
                         )
                         removed, batch = outer.control.staging.delete_group(group_id)
+                        if removed:
+                            threading.Thread(
+                                target=outer.control.sync_remote_staging,
+                                kwargs={"probe_timeout_seconds": 6.0},
+                                daemon=True,
+                            ).start()
                         self._send_json(
                             200 if removed else 404,
                             {"removed": removed, "group_id": group_id, "batch": batch},

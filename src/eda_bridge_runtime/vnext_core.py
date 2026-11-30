@@ -717,10 +717,14 @@ class VNextControlPlane:
         }
         fps_out: dict[tuple[str, str], str] = {}
         try:
+            dismissed_ids = self.staging.dismissed_origin_ids(spec.connection_id)
+            req_payload: dict[str, Any] = {"mutating": False}
+            if dismissed_ids:
+                req_payload["dismissed_origin_ids"] = dismissed_ids
             resp = self._request(
                 spec,
                 operation="vnext.context",
-                payload={"mutating": False},
+                payload=req_payload,
                 purpose=f"Sync vNext context and staging from {spec.connection_id}",
                 timeout_seconds=probe_timeout_seconds,
             )
