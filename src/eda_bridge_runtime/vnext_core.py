@@ -11,6 +11,7 @@ import json
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
@@ -1029,47 +1030,56 @@ class VNextControlPlane:
                 "drift_warnings": drift_warnings,
             }
 
-        # Deterministic server-managed idempotency key (never asked from LLM).
-        key_seed = json.dumps(
-            {
-                "connection_id": spec.connection_id,
-                "eda": short_eda,
-                "mode": mode,
-                "code_sha256": hashlib.sha256(code.encode("utf-8")).hexdigest(),
-                "validate_sha256": (
-                    hashlib.sha256(validate_code.encode("utf-8")).hexdigest()
-                    if validate_code
-                    else None
-                ),
-                "batch_id": batch.get("batch_id") if relevant_groups else None,
-                "fingerprints": [g.get("cellview_fingerprint") for g in relevant_groups],
-                "workspace": workspace,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        idempotency_key = "vnext-" + hashlib.sha256(key_seed.encode("utf-8")).hexdigest()[:24]
+        # Deterministic server-managed idempotency key for mutating runs; fresh key for inspect.
+        if mode == "inspect":
+            idempotency_key = f"vnext-inspect-{uuid.uuid4().hex[:20]}"
+        else:
+            key_seed = json.dumps(
+                {
+                    "connection_id": spec.connection_id,
+                    "eda": short_eda,
+                    "mode": mode,
+                    "code_sha256": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                    "validate_sha256": (
+                        hashlib.sha256(validate_code.encode("utf-8")).hexdigest()
+                        if validate_code
+                        else None
+                    ),
+                    "batch_id": batch.get("batch_id") if relevant_groups else None,
+                    "fingerprints": [g.get("cellview_fingerprint") for g in relevant_groups],
+                    "workspace": workspace,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            idempotency_key = "vnext-" + hashlib.sha256(key_seed.encode("utf-8")).hexdigest()[:24]
 
-        existing = self.jobs.find_by_idempotency_key(idempotency_key)
-        if existing is not None and not existing["rolled_back"]:
-            payload = existing["payload"]
-            return {
-                "job_id": existing["job_id"],
-                "connection_id": existing["connection_id"],
-                "eda": existing["eda"],
-                "mode": existing["mode"],
-                "status": existing["state"],
-                "deduplicated": True,
-                "summary": existing["summary"],
-                "diff_summary": payload.get("diff_summary"),
-                "rollback_mode": existing["rollback_mode"],
-                "rollback_ready": existing["rollback_ready"],
-                "metrics": payload.get("metrics"),
-                "artifacts": payload.get("artifacts", []),
-                "evidence_paths": payload.get("evidence_paths", []),
-                "program_result": payload.get("program_result"),
-                "validation_result": payload.get("validation_result"),
-            }
+            existing = self.jobs.find_by_idempotency_key(idempotency_key)
+            if (
+                existing is not None
+                and not existing["rolled_back"]
+                and existing["state"] not in {"failed", "cancelled"}
+            ):
+                payload = existing["payload"]
+                return {
+                    "job_id": existing["job_id"],
+                    "connection_id": existing["connection_id"],
+                    "eda": existing["eda"],
+                    "mode": existing["mode"],
+                    "status": existing["state"],
+                    "deduplicated": True,
+                    "summary": existing["summary"],
+                    "diff_summary": payload.get("diff_summary"),
+                    "rollback_mode": existing["rollback_mode"],
+                    "rollback_ready": existing["rollback_ready"],
+                    "metrics": payload.get("metrics"),
+                    "artifacts": payload.get("artifacts", []),
+                    "evidence_paths": payload.get("evidence_paths", []),
+                    "program_result": payload.get("program_result"),
+                    "validation_result": payload.get("validation_result"),
+                }
+            if existing is not None:
+                idempotency_key = f"{idempotency_key}-r-{uuid.uuid4().hex[:6]}"
 
         patch_id = "patch_" + idempotency_key[-16:]
         cur_focus = self.focus.get()
