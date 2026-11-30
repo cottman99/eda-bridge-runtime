@@ -1159,7 +1159,7 @@ class VNextControlPlane:
         try:
             resp = self._request(
                 spec,
-                operation="vnext.run",
+                operation="vnext.inspect" if mode == "inspect" else "vnext.run",
                 payload=wire_payload,
                 purpose=summary_clean,
                 idempotency_key=idempotency_key,

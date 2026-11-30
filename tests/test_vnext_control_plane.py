@@ -92,7 +92,7 @@ class MockRemoteAdapter(Transport):
                     }
                 },
             )
-        if op == "vnext.run":
+        if op in {"vnext.run", "vnext.inspect"}:
             self.run_calls.append(request)
             mode = request.payload["mode"]
             if mode in {"inspect", "live_patch"}:
