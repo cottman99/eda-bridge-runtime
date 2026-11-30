@@ -434,7 +434,7 @@ window.__ModuleLoader__.load({
           } else if (ev === "targets.updated") {
             client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => {});
           } else if (ev === "staging.updated" || ev === "staging.dispatched") {
-            setBatch(data);
+            setBatch(data?.batch || data);
           } else {
             client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
           }
@@ -724,33 +724,38 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        // Transient Bar 1: Multi-group StagingBar (only when ADS Ctrl+Shift+A staged items exist)
+        // Transient Bar 1: Live EDA Selection Queue (items added via Enter in ADS/AEDT auto-inject into next turn)
         hasGroups && React.createElement(
           "div",
           { className: "eda-strip", "data-eda-staging": "active" },
-          React.createElement("span", { className: "eda-dot eda-dot-warn" }),
-          ...batch.groups.map((g) => React.createElement(
+          React.createElement("span", { className: "eda-dot" }),
+          React.createElement("span", { className: "eda-tag" }, `${String(batch.groups.length).padStart(2, "0")} EDA READY`),
+          ...batch.groups.map((g, idx) => React.createElement(
             "span",
             { key: g.group_id, className: "eda-chip", title: `${g.cellview} — ${g.note}` },
-            React.createElement("strong", null, g.label),
+            React.createElement("strong", null, g.label || `#${idx + 1}`),
             React.createElement("span", { className: "eda-trunc" }, g.note || g.cellview),
             React.createElement(
               "button",
-              { type: "button", className: "eda-chip-x", onClick: () => void client.deleteGroup(g.group_id), "aria-label": `Delete ${g.label}` },
+              {
+                type: "button",
+                className: "eda-chip-x",
+                onClick: () => void client.deleteGroup(g.group_id).then((r) => setBatch(r?.batch || r)).catch(() => {}),
+                "aria-label": `Delete ${g.label || idx + 1}`,
+              },
               React.createElement(Svg, { d: ICONS.x, size: 11 }),
             ),
           )),
           React.createElement("span", { className: "eda-spacer" }),
           React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-pri", onClick: () => void client.dispatchBatch(), title: "Send staged batch to Agent" },
-            React.createElement(Svg, { d: ICONS.send, size: 12 }),
-            React.createElement("span", { className: "eda-hide-sm" }, "Send"),
-          ),
-          React.createElement(
-            "button",
-            { type: "button", className: "eda-btn eda-btn-icon", onClick: () => void client.clearStaging(), title: "Clear staged groups" },
-            React.createElement(Svg, { d: ICONS.x, size: 13 }),
+            {
+              type: "button",
+              className: "eda-btn eda-btn-out",
+              onClick: () => void client.clearStaging().then((r) => setBatch(r?.batch || r)).catch(() => {}),
+              title: "Clear EDA queue",
+            },
+            React.createElement("span", null, "Clear"),
           ),
         ),
 

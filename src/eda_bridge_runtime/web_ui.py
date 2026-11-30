@@ -560,11 +560,10 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
     const qNav = document.getElementById("nav-queue");
     qNav.classList.toggle("active", view === "queue");
     qNav.onclick = () => {{ view = "queue"; render(); }};
-    const qState = String(staging?.state || "collecting");
     document.getElementById("nav-queue-meta").textContent = String(groups.length).padStart(2, "0") + " ITEMS";
     const qTag = document.getElementById("nav-queue-tag");
-    qTag.textContent = groups.length ? (qState === "dispatched" ? "SENT" : "STAGED") : "IDLE";
-    qTag.className = "kv-code " + (groups.length ? (qState === "dispatched" ? "cyan" : "warn") : "");
+    qTag.textContent = groups.length ? "READY" : "IDLE";
+    qTag.className = "kv-code " + (groups.length ? "cyan" : "");
 
     const lNav = document.getElementById("nav-last");
     lNav.classList.toggle("active", view === "last");
@@ -587,41 +586,45 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
 
     if (view === "queue") {{
       hd.innerHTML = `
-        <div class="form-hd-left"><span class="sec-idx">02 //</span><span class="sec-title">ACTIVE QUEUE · 跨 EDA 选区队列</span></div>
+        <div class="form-hd-left"><span class="sec-idx">02 //</span><span class="sec-title">ACTIVE QUEUE · 跨 EDA 选区队列（加入即就绪，直接对 Agent 说话）</span></div>
         <div class="f-ctrl">
           <button class="btn sm subtle" id="btn-q-copy" ${{groups.length ? "" : "disabled"}}>COPY SUMMARY</button>
           <button class="btn sm danger" id="btn-q-clear" ${{groups.length ? "" : "disabled"}}>CLEAR</button>
-          <button class="btn sm solid" id="btn-q-submit" ${{groups.length && qState !== "dispatched" ? "" : "disabled"}}>SUBMIT ALL</button>
         </div>`;
       if (!groups.length) {{
-        bd.innerHTML = `<div class="empty">当前无待提交选区。在 ADS 右键菜单或 AEDT 工具栏标记器件后将自动汇聚于此。</div>`;
+        bd.innerHTML = `<div class="empty">当前队列为空。在 ADS 右键或 AEDT 按 Alt+Shift+A 添加选区，按 Enter 即时进入此列表并自动注入 DeepSeek Harness。</div>`;
       }} else {{
-        bd.innerHTML = groups.map(g => {{
+        bd.innerHTML = groups.map((g, idx) => {{
           const sel = (g.selection || []).map(s => s.id || s.name || s.type || "").filter(Boolean).slice(0, 5).join(", ") || "active design";
-          const sent = qState === "dispatched";
+          const lbl = g.label || ("#" + (idx + 1));
           return `
-            <div class="f-row ${{sent ? "state-active" : "state-staged"}}">
+            <div class="f-row state-active">
               <div class="f-main">
                 <div class="f-label">
-                  <span class="kv-code ${{sent ? "cyan" : "warn"}}">${{esc(g.label || "#1")}}</span>
+                  <span class="kv-code solid">${{esc(lbl)}}</span>
                   <span>${{esc(g.cellview || "design")}}</span>
                   <span class="nav-meta">[${{esc(sel)}}]</span>
                 </div>
                 ${{g.note ? `<div class="f-note">${{esc(g.note)}}</div>` : ""}}
               </div>
               <div class="f-ctrl">
-                <span class="kv-code ${{sent ? "cyan" : "warn"}}">${{sent ? "已提交" : "未提交"}}</span>
+                <span class="kv-code cyan">READY</span>
+                <button class="btn sm danger" data-qdel="${{esc(g.group_id)}}">×</button>
               </div>
             </div>`;
         }}).join("");
       }}
       const btnClear = document.getElementById("btn-q-clear");
       if (btnClear) btnClear.onclick = async () => {{ await api("/v1/staging", {{ method: "DELETE" }}); await loadAll(false); }};
-      const btnSubmit = document.getElementById("btn-q-submit");
-      if (btnSubmit) btnSubmit.onclick = async () => {{ await api("/v1/staging/dispatch", {{ method: "POST", body: JSON.stringify({{}}) }}); await loadAll(false); }};
+      bd.querySelectorAll("[data-qdel]").forEach(btn => {{
+        btn.onclick = async () => {{
+          await api("/v1/staging/groups/" + encodeURIComponent(btn.dataset.qdel), {{ method: "DELETE" }});
+          await loadAll(false);
+        }};
+      }});
       const btnCopy = document.getElementById("btn-q-copy");
       if (btnCopy) btnCopy.onclick = async () => {{
-        const lines = groups.map(g => `- ${{g.label}} (${{g.cellview}}): ${{g.note || ""}}`).join("\\n");
+        const lines = groups.map((g, i) => `- ${{g.label || ("#" + (i + 1))}} (${{g.cellview}}): ${{g.note || ""}}`).join("\\n");
         await navigator.clipboard.writeText(lines);
         btnCopy.textContent = "COPIED";
       }};

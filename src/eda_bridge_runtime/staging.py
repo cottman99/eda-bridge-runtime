@@ -280,6 +280,8 @@ class StagingStore:
             }
             if origin_group_id:
                 record["origin_group_id"] = origin_group_id
+            if data.get("origin_updated_at"):
+                record["origin_updated_at"] = str(data.get("origin_updated_at"))
             if context_token:
                 record["context_token"] = context_token
 
@@ -403,28 +405,62 @@ class StagingStore:
                 for item in self._batch["groups"]
                 if item.get("connection_id") == connection_id and item.get("origin_group_id")
             }
+            seen_remote_origins: set[str] = set()
             for raw in remote_groups:
                 if not isinstance(raw, Mapping):
                     continue
                 origin_id = str(raw.get("group_id") or raw.get("origin_group_id") or "").strip()
                 if not origin_id:
                     continue
+                seen_remote_origins.add(origin_id)
                 if (connection_id, origin_id) in self._dismissed_origins:
                     continue
+                remote_stamp = str(
+                    raw.get("updated_at")
+                    or raw.get("created_at")
+                    or f"{raw.get('label', '')}|{raw.get('note', '')}|{len(raw.get('selection') or [])}"
+                )
                 prior = existing_by_origin.get(origin_id)
-                if prior is not None and prior.get("updated_at") == raw.get("updated_at"):
+                if prior is not None and (
+                    prior.get("origin_updated_at") == remote_stamp
+                    or (
+                        prior.get("note") == str(raw.get("note") or "").strip()
+                        and prior.get("label") == str(raw.get("label") or prior.get("label") or "")
+                        and len(prior.get("selection") or []) == len(raw.get("selection") or [])
+                    )
+                ):
                     continue
                 payload = {
                     **dict(raw),
                     "eda": normalize_eda_short(str(raw.get("eda") or eda)),
                     "connection_id": connection_id,
                     "origin_group_id": origin_id,
+                    "origin_updated_at": remote_stamp,
                 }
                 payload.pop("group_id", None)
                 if prior is not None:
                     payload["group_id"] = prior["group_id"]
                 self.upsert_group(payload)
                 changed = True
+
+            # Bidirectional delete: remove local items whose remote origin was deleted/cleared
+            stale_ids = [
+                item["group_id"]
+                for item in list(self._batch["groups"])
+                if item.get("connection_id") == connection_id
+                and item.get("origin_group_id")
+                and item.get("origin_group_id") not in seen_remote_origins
+            ]
+            for gid in stale_ids:
+                self.delete_group(gid)
+                changed = True
+
+            # Also release dismissed origins that no longer exist remotely so future clears stay clean
+            self._dismissed_origins = {
+                pair
+                for pair in self._dismissed_origins
+                if pair[0] != connection_id or pair[1] in seen_remote_origins
+            }
 
             remote_note = str(remote_batch.get("global_note") or "").strip()
             if remote_note and remote_note != self._batch.get("global_note"):
