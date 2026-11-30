@@ -119,31 +119,36 @@ function createApiClient(apiUrl, token) {
     subscribeEvents(onEvent, onError) {
       const controller = new AbortController();
       (async () => {
-        try {
-          const resp = await fetch(`${base}/v1/events?token=${encodeURIComponent(token)}`, {
-            headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-            signal: controller.signal,
-          });
-          if (!resp.ok || !resp.body) throw new Error(`SSE HTTP ${resp.status}`);
-          const reader = resp.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = "", currentEvent = "message";
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split(/\r?\n/);
-            buffer = lines.pop() ?? "";
-            for (const line of lines) {
-              if (line.startsWith("event:")) currentEvent = line.slice(6).trim();
-              else if (line.startsWith("data:")) {
-                const raw = line.slice(5).trim();
-                if (raw) { try { onEvent({ event: currentEvent, data: JSON.parse(raw) }); } catch {} }
+        while (!controller.signal.aborted) {
+          try {
+            const resp = await fetch(`${base}/v1/events?token=${encodeURIComponent(token)}`, {
+              headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+              signal: controller.signal,
+            });
+            if (!resp.ok || !resp.body) throw new Error(`SSE HTTP ${resp.status}`);
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "", currentEvent = "message";
+            while (!controller.signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() ?? "";
+              for (const line of lines) {
+                if (line.startsWith("event:")) currentEvent = line.slice(6).trim();
+                else if (line.startsWith("data:")) {
+                  const raw = line.slice(5).trim();
+                  if (raw) { try { onEvent({ event: currentEvent, data: JSON.parse(raw) }); } catch {} }
+                }
               }
             }
+          } catch (err) {
+            if (!controller.signal.aborted && onError) onError(err);
           }
-        } catch (err) {
-          if (!controller.signal.aborted && onError) onError(err);
+          if (!controller.signal.aborted) {
+            await new Promise((res) => setTimeout(res, 1500));
+          }
         }
       })();
       return () => controller.abort();
