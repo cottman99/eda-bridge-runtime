@@ -201,7 +201,7 @@ function createApiClient(getInfo, refreshInfo) {
   };
 }
 
-function formatTurnContext(batch, jobs, topology, focus) {
+export function formatTurnContext(batch, jobs, topology, focus) {
   const lines = [];
   const nodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
   if (nodes.length > 0) {
@@ -239,8 +239,13 @@ function formatTurnContext(batch, jobs, topology, focus) {
       lines.push(`- ${g.label} (${g.eda} ${g.cellview}): [${ids || "cellview"}] ${g.note}`);
     }
     if (batch.global_note) lines.push(`- Global note: ${batch.global_note}`);
+    lines.push(
+      "Workflow: Staged items are ready immediately (no dispatch step needed). Use eda_inspect for read-only extraction across all open ADS cellviews (context['designs'], no window switch) and live AEDT sessions (no copy_solve needed). Pass consume_staging=true on your final eda_inspect/eda_run call once all staged items are handled.",
+    );
   }
-  const active = (jobs || []).filter((j) => j.state === "running" || (j.mode === "live_patch" && !j.accepted && !j.rolled_back));
+  const active = (jobs || []).filter(
+    (j) => j.state === "running" || (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back),
+  );
   for (const j of active.slice(0, 3)) {
     lines.push(`[EDA Job ${j.job_id} | ${j.eda}/${j.mode} | ${j.state} | rollback=${j.rollback_mode}] ${j.summary}`);
   }
@@ -342,6 +347,9 @@ export async function apply(ctx, config = {}) {
           }
           if (rawName === "eda.context" && res.structuredContent?.staged_batch) {
             latestBatch = res.structuredContent.staged_batch;
+          }
+          if (res.structuredContent?.staging_consumed) {
+            latestBatch = await client.fetchStaging().catch(() => null);
           }
           return {
             content: Array.isArray(res.content) ? res.content : [{ type: "text", text: JSON.stringify(res.structuredContent ?? res) }],

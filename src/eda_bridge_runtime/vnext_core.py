@@ -95,13 +95,73 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
     },
     {
+        "name": "eda.inspect",
+        "title": "Read-Only Inspect Active EDA Session",
+        "description": (
+            "Execute read-only official Keysight ADS or Ansys PyAEDT/PyEDB Python "
+            "(defining def run(api, context) -> dict) against live open sessions without "
+            "transactions, project copies, or undo bars. "
+            "ADS tip: context['designs'] exposes all open cellviews read-only (no window switch needed). "
+            "AEDT 3D Layout tip: attaches live without copying .aedt; use obounding_box / "
+            "modeler.rectangles[name] / EDB primitives for real coordinates (avoid "
+            "geometries[name].bounding_box which can return [0,0,0,0]). "
+            "Set consume_staging=true on the final inspect call after handling all staged items."
+        ),
+        "inputSchema": _obj_schema(
+            {
+                "eda": {"type": "string", "enum": ["ads", "ansysem"]},
+                "code": {
+                    "type": "string",
+                    "minLength": 5,
+                    "description": "Official read-only Python defining def run(api, context) -> dict.",
+                },
+                "summary": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 240,
+                    "description": "Short engineering summary of the read-only query.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Optional target node_id for explicit cross-node routing.",
+                },
+                "connection": {
+                    "type": "string",
+                    "description": (
+                        "Optional connection_id; inferred from Staged Batch, workspace, or focus."
+                    ),
+                },
+                "workspace": {
+                    "type": "string",
+                    "description": (
+                        "Optional explicit workspace/project path when not using Staged Batch."
+                    ),
+                },
+                "wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 300,
+                },
+                "consume_staging": {
+                    "type": "boolean",
+                    "description": (
+                        "Set true on the final call after all staged items are handled to clear "
+                        "both local and remote staging queues cleanly."
+                    ),
+                },
+            },
+            ("eda", "code", "summary"),
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
         "name": "eda.run",
-        "title": "Run Official EDA Python Program",
+        "title": "Run Mutating or Copy-Solve EDA Python Program",
         "description": (
             "Execute official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining run(api, context)). Runtime automatically handles idempotency, "
-            "fingerprint drift checks, focus/lock safety, and job receipts. Use mode='inspect' "
-            "for read-only extraction/queries, mode='live_patch' for supervised GUI edits, "
+            "fingerprint drift checks, focus/lock safety, and job receipts. Prefer eda.inspect "
+            "for read-only queries; use mode='live_patch' for supervised GUI edits, "
             "and mode='copy_solve' for protected copies/solves."
         ),
         "inputSchema": _obj_schema(
@@ -143,6 +203,13 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 300,
+                },
+                "consume_staging": {
+                    "type": "boolean",
+                    "description": (
+                        "Optional: set true when this run completes the active staged batch "
+                        "and should clear local and remote staging queues."
+                    ),
                 },
             },
             ("eda", "code", "mode", "summary"),
@@ -978,6 +1045,7 @@ class VNextControlPlane:
         node: str | None = None,
         workspace: str | None = None,
         wait_seconds: int | None = None,
+        consume_staging: bool = False,
     ) -> dict[str, Any]:
         short_eda = normalize_eda_short(eda)
         if not short_eda:
@@ -1254,6 +1322,18 @@ class VNextControlPlane:
                 },
             )
 
+        staging_consumed = False
+        if consume_staging and state == "passed":
+            target_batch_id = (
+                str(batch.get("batch_id"))
+                if batch.get("groups") and batch.get("batch_id")
+                else None
+            )
+            if target_batch_id or self.staging.snapshot().get("groups"):
+                self.staging.mark_consumed(target_batch_id)
+                self.sync_remote_staging(probe_timeout_seconds=6.0)
+                staging_consumed = True
+
         return {
             "job_id": updated["job_id"],
             "connection_id": spec.connection_id,
@@ -1269,6 +1349,7 @@ class VNextControlPlane:
             "evidence_paths": payload_updates["evidence_paths"],
             "program_result": payload_updates["program_result"],
             "validation_result": payload_updates["validation_result"],
+            **({"staging_consumed": True} if staging_consumed else {}),
             **({"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}),
             **({"error": resp_dict["error"]} if resp_dict.get("error") else {}),
         }
@@ -1530,8 +1611,9 @@ class VNextMCPHandler:
                     "serverInfo": VNEXT_SERVER_INFO,
                     "instructions": (
                         "Use eda.context to inspect active sessions and staged annotations, "
-                        "eda.docs to verify version-locked APIs, eda.run for official Python, "
-                        "and eda.job to track, accept, or rollback."
+                        "eda.docs to verify version-locked APIs, eda.inspect for read-only "
+                        "queries across live sessions (with consume_staging=true on the final call), "
+                        "eda.run for live_patch or copy_solve, and eda.job to track, accept, or rollback."
                     ),
                 },
             )
@@ -1585,6 +1667,18 @@ class VNextMCPHandler:
                     connection=arguments.get("connection"),
                     node=arguments.get("node"),
                 )
+            elif name == "eda.inspect":
+                value = self.control.run(
+                    eda=str(arguments["eda"]),
+                    code=str(arguments["code"]),
+                    mode="inspect",
+                    summary=str(arguments["summary"]),
+                    connection=arguments.get("connection"),
+                    node=arguments.get("node"),
+                    workspace=arguments.get("workspace"),
+                    wait_seconds=arguments.get("wait_seconds"),
+                    consume_staging=bool(arguments.get("consume_staging", False)),
+                )
             elif name == "eda.run":
                 value = self.control.run(
                     eda=str(arguments["eda"]),
@@ -1596,6 +1690,7 @@ class VNextMCPHandler:
                     node=arguments.get("node"),
                     workspace=arguments.get("workspace"),
                     wait_seconds=arguments.get("wait_seconds"),
+                    consume_staging=bool(arguments.get("consume_staging", False)),
                 )
             elif name == "eda.job":
                 value = self.control.job(

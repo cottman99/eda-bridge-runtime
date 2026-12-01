@@ -39,7 +39,7 @@ export function formatTurnContextInjection(
         .join(" | ");
       lines.push(`- ${g.label} (${g.group_id}): [${meta}] Note: ${g.note || "(none)"}`);
     }
-    lines.push("Call eda.context / eda.docs before eda.run; do not ask the user to paste clipboard context.");
+    lines.push("Staged items are ready immediately (no dispatch step needed). Use eda.inspect for read-only multi-cellview/live extraction with consume_staging=true on the final call.");
   }
   if (activeJobs.length > 0) {
     lines.push("Pending EDA jobs/patches:");

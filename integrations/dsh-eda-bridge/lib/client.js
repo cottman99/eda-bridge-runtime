@@ -576,7 +576,7 @@ window.__ModuleLoader__.load({
         subscribe(onEv, onError) {
           const es = new EventSource(`${base}/v1/events?token=${encodeURIComponent(token)}`);
           const bind = (name) => es.addEventListener(name, (e) => { try { onEv(name, JSON.parse(e.data)); } catch {} });
-          ["snapshot", "topology.updated", "focus.updated", "targets.updated", "staging.updated", "staging.dispatched", "job.progress", "job.done", "job.accepted", "job.rolled_back"].forEach(bind);
+          ["snapshot", "topology.updated", "focus.updated", "targets.updated", "staging.updated", "staging.dispatched", "job.progress", "job.done", "job.accepted", "job.rolled_back", "patch.ready", "patch.accepted", "patch.rolled_back"].forEach(bind);
           if (typeof onError === "function") es.onerror = () => onError();
           return () => es.close();
         },
@@ -695,6 +695,9 @@ window.__ModuleLoader__.load({
             setBatch(data?.batch || data);
           } else {
             client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
+            if (ev === "patch.accepted" || ev === "job.accepted") {
+              client.fetchStaging().then((b) => active && setBatch(b)).catch(() => {});
+            }
           }
         }, () => void maybeRefreshEndpoint());
         return () => { active = false; unsub(); };
@@ -735,7 +738,9 @@ window.__ModuleLoader__.load({
       const otherCount = Math.max(0, allInstalls.length - (focusedInst ? 1 : 0));
 
       const hasGroups = Boolean(batch && batch.state !== "consumed" && Array.isArray(batch.groups) && batch.groups.length > 0);
-      const activeJobs = (jobs || []).filter((j) => j.state === "running" || (j.mode === "live_patch" && !j.accepted && !j.rolled_back));
+      const activeJobs = (jobs || []).filter(
+        (j) => j.state === "running" || (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back),
+      );
 
       async function handleRefresh() {
         setRefreshing(true);
@@ -1035,18 +1040,33 @@ window.__ModuleLoader__.load({
           React.createElement("span", { className: "eda-spacer" }),
           job.state === "running" && React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-danger", onClick: () => void client.jobAction(job.job_id, "cancel") },
+            {
+              type: "button",
+              className: "eda-btn eda-btn-danger",
+              onClick: () => void client.jobAction(job.job_id, "cancel").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
+            },
             React.createElement(Svg, { d: ICONS.x, size: 12 }),
           ),
           job.mode === "live_patch" && job.state === "passed" && React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-pri", onClick: () => void client.jobAction(job.job_id, "accept") },
+            {
+              type: "button",
+              className: "eda-btn eda-btn-pri",
+              onClick: () => void client.jobAction(job.job_id, "accept")
+                .then(() => Promise.all([client.fetchJobs(), client.fetchStaging()]))
+                .then(([jr, sr]) => { if (jr) setJobs(jr.jobs || []); if (sr) setBatch(sr); })
+                .catch(() => {}),
+            },
             React.createElement(Svg, { d: ICONS.check, size: 12 }),
             React.createElement("span", { className: "eda-hide-sm" }, "Accept"),
           ),
           job.mode === "live_patch" && job.rollback_ready && React.createElement(
             "button",
-            { type: "button", className: "eda-btn eda-btn-out", onClick: () => void client.jobAction(job.job_id, "rollback") },
+            {
+              type: "button",
+              className: "eda-btn eda-btn-out",
+              onClick: () => void client.jobAction(job.job_id, "rollback").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
+            },
             React.createElement(Svg, { d: ICONS.undo, size: 12 }),
             React.createElement("span", { className: "eda-hide-sm" }, "Revert"),
           ),

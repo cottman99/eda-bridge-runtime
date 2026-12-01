@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { EdaLocalApiClient } from "../src/client_api.ts";
 import { formatTurnContextInjection } from "../src/hooks.ts";
+import { formatTurnContext as formatLibTurnContext } from "../lib/index.js";
 import { apply } from "../src/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,10 +98,10 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     assert.ok(service.client instanceof EdaLocalApiClient);
     serverUrl = service.serverInfo.api_url;
 
-    // 2. All 4 vNext tools registered directly onto DSH ctx.tools (DeepSeek [A-Za-z0-9_-] naming!)
+    // 2. All 5 vNext tools registered directly onto DSH ctx.tools (DeepSeek [A-Za-z0-9_-] naming!)
     assert.deepEqual(
       [...registeredTools.keys()].sort(),
-      ["eda_context", "eda_docs", "eda_job", "eda_run"],
+      ["eda_context", "eda_docs", "eda_inspect", "eda_job", "eda_run"],
     );
     assert.deepEqual(service.getTargets(), []);
 
@@ -198,6 +199,23 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     assert.match(turnCtx.systemHints[0], /#1/);
     assert.match(turnCtx.systemHints[0], /#2/);
     assert.ok(formatTurnContextInjection(null, []) === null);
+
+    // Failed/cancelled live_patch jobs must NOT stay stuck in context injection or UI bars
+    const failedJob = {
+      job_id: "vj_failed_1",
+      eda: "ads",
+      mode: "live_patch",
+      state: "failed",
+      accepted: false,
+      rolled_back: false,
+      rollback_mode: "none",
+      summary: "stale failed patch",
+    };
+    const passedJob = { ...failedJob, job_id: "vj_passed_1", state: "passed", summary: "passed live patch" };
+    assert.equal(formatTurnContextInjection(null, [failedJob]), null);
+    const libCtx = formatLibTurnContext(null, [failedJob, passedJob], null, null);
+    assert.ok(!libCtx.includes("vj_failed_1"));
+    assert.ok(libCtx.includes("vj_passed_1"));
   } finally {
     for (const d of disposers) d();
     assert.equal(registeredTools.size, 0);

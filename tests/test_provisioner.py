@@ -272,7 +272,7 @@ def test_vnext_stdio_mcp_subprocess_roundtrip(tmp_path: Path) -> None:
 
         tools = rpc(2, "tools/list", {})
         names = sorted(t["name"] for t in tools["result"]["tools"])
-        assert names == ["eda.context", "eda.docs", "eda.job", "eda.run"]
+        assert names == ["eda.context", "eda.docs", "eda.inspect", "eda.job", "eda.run"]
 
         prompts = rpc(3, "prompts/list", {})
         pnames = sorted(p["name"] for p in prompts["result"]["prompts"])

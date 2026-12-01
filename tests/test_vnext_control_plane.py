@@ -28,6 +28,7 @@ class MockRemoteAdapter(Transport):
         self.rollback_mode = rollback_mode
         self.live_fingerprint = "sha256:fp_initial_001"
         self.remote_batch: dict[str, Any] = {"state": "collecting", "groups": [], "global_note": ""}
+        self.context_calls: list[RequestEnvelope] = []
         self.run_calls: list[RequestEnvelope] = []
         self.rollback_calls: list[RequestEnvelope] = []
         self.poll_count = 0
@@ -35,6 +36,17 @@ class MockRemoteAdapter(Transport):
     def request(self, request: RequestEnvelope) -> ResponseEnvelope:
         op = request.operation
         if op == "vnext.context":
+            self.context_calls.append(request)
+            dismissed = set(request.payload.get("dismissed_origin_ids") or [])
+            if dismissed and isinstance(self.remote_batch.get("groups"), list):
+                self.remote_batch = {
+                    **self.remote_batch,
+                    "groups": [
+                        g
+                        for g in self.remote_batch["groups"]
+                        if g.get("group_id") not in dismissed
+                    ],
+                }
             return ResponseEnvelope(
                 request_id=request.request_id,
                 run_id=request.run_id,
@@ -347,6 +359,7 @@ def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
         assert [t["name"] for t in list_res["result"]["tools"]] == [
             "eda.context",
             "eda.docs",
+            "eda.inspect",
             "eda.run",
             "eda.job",
         ]
@@ -618,10 +631,84 @@ def test_phase1_stdio_mcp_smoke_for_codex_and_pi(tmp_path: Path) -> None:
     assert [t["name"] for t in replies[1]["result"]["tools"]] == [
         "eda.context",
         "eda.docs",
+        "eda.inspect",
         "eda.run",
         "eda.job",
     ]
+    inspect_tool = next(t for t in replies[1]["result"]["tools"] if t["name"] == "eda.inspect")
+    assert inspect_tool["annotations"]["readOnlyHint"] is True
+    assert inspect_tool["annotations"]["destructiveHint"] is False
     assert [p["name"] for p in replies[2]["result"]["prompts"]] == [
         "ads-minimal",
         "ansysem-minimal",
     ]
+
+
+def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> None:
+    control, adapters, reg_path = _make_setup(tmp_path)
+    try:
+        adapters["ads-display4"].remote_batch = {
+            "state": "collecting",
+            "groups": [
+                {
+                    "group_id": "remote_G_ads",
+                    "eda": "ads",
+                    "cellview": "lib:c1:layout",
+                    "note": "inspect ads",
+                }
+            ],
+        }
+        adapters["ansys-display4"].remote_batch = {
+            "state": "collecting",
+            "groups": [
+                {
+                    "group_id": "remote_G_ansys",
+                    "eda": "ansysem",
+                    "cellview": "Diff_Via:diffViaNominal",
+                    "note": "inspect ansys",
+                }
+            ],
+        }
+        from eda_bridge_runtime.vnext_core import VNextMCPHandler
+
+        handler = VNextMCPHandler(control)
+        ctx_reply = handler.handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "eda.context", "arguments": {}}}
+        )
+        assert ctx_reply is not None
+        assert len(control.staging.snapshot()["groups"]) == 2
+
+        insp_reply = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.inspect",
+                    "arguments": {
+                        "eda": "ads",
+                        "summary": "Inspect ADS and consume finished batch",
+                        "code": "def run(api, context):\n    return {'ok': True}\n",
+                        "consume_staging": True,
+                    },
+                },
+            }
+        )
+        assert insp_reply is not None
+        res_data = insp_reply["result"]["structuredContent"]
+        assert res_data["status"] == "passed"
+        assert res_data["mode"] == "inspect"
+        assert res_data["staging_consumed"] is True
+        assert control.staging.snapshot()["groups"] == []
+        assert adapters["ads-display4"].remote_batch["groups"] == []
+        assert adapters["ansys-display4"].remote_batch["groups"] == []
+        assert any(
+            "remote_G_ads" in (c.payload.get("dismissed_origin_ids") or [])
+            for c in adapters["ads-display4"].context_calls
+        )
+        assert any(
+            "remote_G_ansys" in (c.payload.get("dismissed_origin_ids") or [])
+            for c in adapters["ansys-display4"].context_calls
+        )
+    finally:
+        control.close()
