@@ -1484,7 +1484,7 @@ class VNextControlPlane:
                     "cellview": record["payload"].get("cellview"),
                 },
                 purpose=f"Rollback live patch {job_id}",
-                idempotency_key=f"vnext-rollback-{job_id}",
+                idempotency_key=f"vnext-rb-{job_id}-{uuid.uuid4().hex[:8]}",
             )
             resp_dict = resp.to_dict()
             data = _extract_data(resp_dict)
