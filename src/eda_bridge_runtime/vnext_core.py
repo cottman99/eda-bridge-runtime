@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import inspect
 import json
+import os
 import sys
 import threading
 import time
@@ -1284,9 +1285,23 @@ class VNextControlPlane:
             {str(g.get("cellview")).strip() for g in relevant_groups if g.get("cellview")}
         )
         explicit_cellview = str(cellview).strip() if cellview else None
+        live_cellview = (
+            str(live_sess.get("cellview")).strip()
+            if isinstance(live_sess, Mapping)
+            and isinstance(live_sess.get("cellview"), str)
+            and str(live_sess.get("cellview")).strip()
+            else None
+        )
+        same_live_ws = live_cellview is not None and (
+            not workspace
+            or not active_ws
+            or os.path.normcase(str(workspace).rstrip("\\/"))
+            == os.path.normcase(str(active_ws).rstrip("\\/"))
+        )
         inferred_cellview = (
             explicit_cellview
             or (unique_cellviews[0] if len(unique_cellviews) == 1 else None)
+            or (live_cellview if (same_live_ws and not unique_cellviews) else None)
         )
 
         job = self.jobs.create(
@@ -1850,7 +1865,11 @@ class VNextControlPlane:
             "mode": record["mode"],
             "action": action,
             "state": record["state"],
-            "status": "ok" if record["state"] != "failed" else "failed",
+            "status": (
+                "ok"
+                if (action in {"accept", "cancel", "remember"} or record["state"] != "failed")
+                else "failed"
+            ),
             "summary": record["summary"],
             "rollback_mode": record["rollback_mode"],
             **({"rollback_scope": payload["rollback_scope"]} if payload.get("rollback_scope") else {}),

@@ -616,7 +616,93 @@ window.__ModuleLoader__.load({
 
     function dispatchChatPrompt(promptText, dockEl) {
       if (typeof document === "undefined") return false;
-      const root = dockEl?.closest("form, [data-testid*='composer'], main, body") || document.body;
+      const root = dockEl?.closest("form, .GRgSLq_root, .GRgSLq_card, [data-testid*='composer'], main, body") || document.body;
+      const isVisibleComposer = (el) => !el.closest("[data-eda-modal]") && !el.disabled && el.getClientRects().length > 0;
+      const ceSelectors = [
+        "[data-composer-input='true'][contenteditable='true']",
+        "[data-lexical-editor='true'][contenteditable='true']",
+        "[role='textbox'][contenteditable='true']",
+        "[contenteditable='true']",
+      ];
+      let ceTarget = null;
+      for (const sel of ceSelectors) {
+        const hit = Array.from(root.querySelectorAll(sel)).find(isVisibleComposer)
+          || Array.from(document.querySelectorAll(sel)).find(isVisibleComposer);
+        if (hit) { ceTarget = hit; break; }
+      }
+      const clickSendWhenReady = (editorEl, boxRoot, isTextarea = false) => {
+        const sendSelector = [
+          "button[aria-label='发送消息']:not(:disabled)",
+          "button[aria-label*='发送']:not(:disabled)",
+          "button[aria-label*='Send' i]:not(:disabled)",
+          "button.GRgSLq_primary:not(:disabled)",
+          "button[type='submit']:not(:disabled)",
+        ].join(", ");
+        let tries = 0;
+        const attempt = () => {
+          tries += 1;
+          const box = editorEl.closest(".GRgSLq_card, .GRgSLq_root, form, main") || boxRoot || document.body;
+          const sendBtn = box.querySelector(sendSelector) || document.querySelector(sendSelector);
+          if (sendBtn) {
+            sendBtn.click();
+            return;
+          }
+          if (tries < 10) {
+            setTimeout(attempt, 45);
+            return;
+          }
+          if (!isTextarea) {
+            editorEl.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }),
+            );
+          } else {
+            editorEl.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }),
+            );
+          }
+        };
+        setTimeout(attempt, 45);
+      };
+
+      if (ceTarget) {
+        ceTarget.focus();
+        try {
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.selectNodeContents(ceTarget);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch {}
+        let pasted = false;
+        try {
+          if (typeof DataTransfer !== "undefined" && typeof ClipboardEvent !== "undefined") {
+            const dt = new DataTransfer();
+            dt.setData("text/plain", promptText);
+            ceTarget.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+            pasted = true;
+          }
+        } catch {}
+        setTimeout(() => {
+          const curText = (ceTarget.textContent || "").trim();
+          if (!curText || !pasted) {
+            try {
+              if (!curText && typeof document.execCommand === "function") {
+                document.execCommand("selectAll", false, null);
+                document.execCommand("insertText", false, promptText);
+              }
+            } catch {}
+            if (!(ceTarget.textContent || "").trim()) {
+              ceTarget.textContent = promptText;
+              ceTarget.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: promptText, bubbles: true }));
+            }
+          }
+          clickSendWhenReady(ceTarget, root, false);
+        }, 35);
+        return true;
+      }
+
       const textareas = Array.from(root.querySelectorAll("textarea")).filter(
         (el) => !el.closest("[data-eda-modal]") && !el.disabled && el.offsetParent !== null,
       );
@@ -630,19 +716,7 @@ window.__ModuleLoader__.load({
         target.dispatchEvent(new Event("input", { bubbles: true }));
         target.dispatchEvent(new Event("change", { bubbles: true }));
         target.focus();
-        setTimeout(() => {
-          const box = target.closest("form, div") || root;
-          const sendBtn = box.querySelector(
-            "button[type='submit']:not(:disabled), button[aria-label*='Send' i]:not(:disabled), button[aria-label*='发送']:not(:disabled)",
-          );
-          if (sendBtn) {
-            sendBtn.click();
-          } else {
-            target.dispatchEvent(
-              new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }),
-            );
-          }
-        }, 50);
+        clickSendWhenReady(target, root, true);
         return true;
       }
       try { navigator.clipboard?.writeText(promptText); } catch {}

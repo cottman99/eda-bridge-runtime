@@ -214,7 +214,16 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
                     request_id=envelope.request_id,
                     run_id=envelope.run_id,
                     status="passed",
-                    result={"data": {"version": "2026 R1", "fingerprints": {}}},
+                    result={
+                        "data": {
+                            "version": "2026 R1",
+                            "active_session": {
+                                "project": "/tmp/SampleProject.aedt",
+                                "cellview": "SampleProject:Design1",
+                            },
+                            "fingerprints": {},
+                        }
+                    },
                 )
             if envelope.operation == "vnext.run":
                 captured_payloads.append(dict(envelope.payload))
@@ -276,6 +285,7 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
         assert captured_payloads[0]["max_runtime_seconds"] == 7200
         assert captured_payloads[0]["stall_timeout_seconds"] == 1200
         assert captured_payloads[0]["wait_seconds"] == 0
+        assert captured_payloads[0]["cellview"] == "SampleProject:Design1"
 
         # Background tick 1 -> running + progress event
         ctrl.sync_active_jobs()
@@ -293,5 +303,18 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
         assert len(completed_evs) == 1
         assert completed_evs[0]["data"]["job_id"] == res["job_id"]
         assert completed_evs[0]["data"]["state"] == "passed"
+
+        # Dismissing/accepting a failed job must still return status="ok" (HTTP 200, not 409)
+        failed_job = ctrl.jobs.create(
+            idempotency_key="failed-dismiss-check",
+            connection_id="ans-em-test",
+            eda="ansysem",
+            mode="copy_solve",
+            summary="Failed solve to dismiss",
+            state="failed",
+        )
+        acc_failed = ctrl.job(job_id=failed_job["job_id"], action="accept")
+        assert acc_failed["status"] == "ok"
+        assert acc_failed["accepted"] is True
     finally:
         ctrl.close()
