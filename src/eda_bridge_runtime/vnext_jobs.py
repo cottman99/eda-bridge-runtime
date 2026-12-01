@@ -194,11 +194,19 @@ class VNextJobStore:
         connection_id: str,
         cellview: str | None,
         new_job_id: str,
+        rollback_mode: str = "",
     ) -> list[dict[str, Any]]:
-        """Auto-accept older unaccepted in-place patches on the same cellview (LIFO stack)."""
+        """Auto-accept older unaccepted patches on the same cellview (LIFO in-place or same branch)."""
         in_place_modes = {"revert_unsaved", "aedt_undo", "transaction"}
+        target_modes = (
+            {"delete_branch"}
+            if rollback_mode == "delete_branch"
+            else in_place_modes
+        )
         superseded: list[dict[str, Any]] = []
         target_cv = str(cellview or "").strip() or None
+        if rollback_mode == "delete_branch" and target_cv is None:
+            return superseded
         with self._lock:
             rows = self._conn.execute(
                 """
@@ -216,10 +224,13 @@ class VNextJobStore:
             ).fetchall()
             for row in rows:
                 rec = self._row_to_dict(row)
-                if rec["rollback_mode"] not in in_place_modes:
+                if rec["rollback_mode"] not in target_modes:
                     continue
                 rec_cv = str((rec.get("payload") or {}).get("cellview") or "").strip() or None
-                if target_cv is not None and rec_cv is not None and rec_cv != target_cv:
+                if rollback_mode == "delete_branch":
+                    if rec_cv != target_cv:
+                        continue
+                elif target_cv is not None and rec_cv is not None and rec_cv != target_cv:
                     continue
                 upd = self.update(
                     rec["job_id"],

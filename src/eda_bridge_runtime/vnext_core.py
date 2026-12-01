@@ -102,7 +102,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "Execute read-only official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining def run(api, context) -> dict) against live open sessions without "
             "transactions, project copies, or undo bars. "
-            "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs. "
+            "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs "
+            "(Design exposes .lib_name/.cell_name/.view_name/.lcv_name, NOT .name). "
             "inst.bbox is a BoxF (read .x1, .y1, .x2, .y2 — NOT iterable); inst.parameters is a "
             "collection with NO .keys() (iterate `for p in inst.parameters:` or index `inst.parameters['name'].value`). "
             "Return JSON-serializable primitives (float/str/dict/list) only. "
@@ -146,8 +147,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                 "cellview": {
                     "type": "string",
                     "description": (
-                        "Optional explicit target cellview/design (e.g. 'MMIC_LNA_lib:OMN:layout' "
-                        "or 'Diff_Via:diffViaNominal') when editing a non-active open design."
+                        "Optional explicit target cellview/design (e.g. 'my_lib:my_cell:layout' "
+                        "or 'MyProject:MyDesign') when editing a non-active open design."
                     ),
                 },
                 "wait_seconds": {
@@ -180,9 +181,9 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "ADS live_patch tip: context['design'] is already resolved to the target open design "
             "(pass cellview='lib:cell:view' for a non-active open window) and auto-wrapped in "
             "db_uu.Transaction — mutate directly and trigger PCell callbacks when updating parameters: "
-            "e.g. `inst = context['design'].instances['L1']; inst.parameters['nturns'].value = '4.0'; "
-            "api.de.db.invoke_parameter_changed_callback(inst, ['nturns'])` (this immediately recomputes "
-            "derived PDK parameters such as L and regenerates PCell layout artwork inside the transaction, "
+            "e.g. `inst = context['design'].instances['inst_name']; inst.parameters['param_name'].value = 'new_val'; "
+            "api.de.db.invoke_parameter_changed_callback(inst, ['param_name'])` (this immediately recomputes "
+            "derived PDK parameters and regenerates PCell layout artwork inside the transaction, "
             "so run() can read back updated params and inst.bbox (.x1/.y1/.x2/.y2) in ONE call without extra inspect loops). "
             "Return plain JSON primitives (str/float/dict/list; NEVER return Design/Instance/Param/BoxF objects). "
             "validate_code is optional: omit for routine parameter edits where run() returns readback values directly; "
@@ -240,8 +241,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                 "cellview": {
                     "type": "string",
                     "description": (
-                        "Optional explicit target cellview/design (e.g. 'MMIC_LNA_lib:OMN:layout' "
-                        "or 'Diff_Via:diffViaNominal') when editing a non-active open design."
+                        "Optional explicit target cellview/design (e.g. 'my_lib:my_cell:layout' "
+                        "or 'MyProject:MyDesign') when editing a non-active open design."
                     ),
                 },
                 "wait_seconds": {
@@ -268,7 +269,10 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "Check or wait for a durable job's progress/metrics, rollback a live patch according "
             "to its reported rollback_mode, accept a patch (never implicitly saving the original "
             "project), promote a passed job's verified pitfall/recipe into version-scoped "
-            "verified_memory (action='remember'), or cancel a running solve."
+            "verified_memory (action='remember'), or cancel a running solve. "
+            "Do NOT auto-call action='accept' or 'rollback' after a live_patch unless the user "
+            "explicitly asks — leave live_patch jobs pending so the engineer can review and click "
+            "Accept or Revert in the UI."
         ),
         "inputSchema": _obj_schema(
             {
@@ -1383,13 +1387,13 @@ class VNextControlPlane:
         if (
             mode == "live_patch"
             and state == "passed"
-            and not branch_name
-            and rollback_mode in {"revert_unsaved", "aedt_undo", "transaction"}
+            and rollback_mode in {"revert_unsaved", "aedt_undo", "transaction", "delete_branch"}
         ):
             superseded = self.jobs.supersede_open_in_place_patches(
                 connection_id=spec.connection_id,
                 cellview=payload_updates.get("cellview"),
                 new_job_id=updated["job_id"],
+                rollback_mode=rollback_mode,
             )
             for sup in superseded:
                 self.events.publish(

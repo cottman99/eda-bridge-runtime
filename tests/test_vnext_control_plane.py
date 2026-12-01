@@ -108,6 +108,12 @@ class MockRemoteAdapter(Transport):
             self.run_calls.append(request)
             mode = request.payload["mode"]
             if mode in {"inspect", "live_patch"}:
+                cv = request.payload.get("cellview")
+                br = request.payload.get("branch_name")
+                if mode == "live_patch" and br and cv and ":" in str(cv):
+                    parts = str(cv).split(":")
+                    if len(parts) == 3:
+                        cv = f"{parts[0]}:{br}:{parts[2]}"
                 return ResponseEnvelope(
                     request_id=request.request_id,
                     run_id=request.run_id,
@@ -137,7 +143,7 @@ class MockRemoteAdapter(Transport):
                             "program_result": {"updated_shapes": 2},
                             "validation_result": {"status": "passed"},
                             "workspace": request.payload.get("workspace"),
-                            "cellview": request.payload.get("cellview"),
+                            "cellview": cv,
                         }
                     },
                 )
@@ -855,6 +861,22 @@ def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path)
         assert p1_after["payload"]["superseded_by"] == p2["job_id"]
         assert control.jobs.get(p_other["job_id"])["rollback_ready"] is True
         assert control.jobs.get(p_branch["job_id"])["rollback_ready"] is True
+
+        # 5. Follow-up delete_branch patch on the SAME branch supersedes earlier bar on that branch only
+        adapters["ads-display4"].rollback_mode = "delete_branch"
+        p_branch_2 = control.run(
+            eda="ads",
+            mode="live_patch",
+            cellview="lib:c1_opt:layout",
+            branch_name="c1_opt",
+            summary="Follow-up on c1_opt",
+            code="def run(api, context):\n    return {'step': 5}\n",
+        )
+        assert control.jobs.get(p_branch["job_id"])["accepted"] is True
+        assert control.jobs.get(p_branch["job_id"])["rollback_ready"] is False
+        assert control.jobs.get(p_branch["job_id"])["payload"]["superseded_by"] == p_branch_2["job_id"]
+        assert control.jobs.get(p_branch_2["job_id"])["rollback_ready"] is True
+        assert control.jobs.get(p_other["job_id"])["rollback_ready"] is True
     finally:
         control.close()
 
