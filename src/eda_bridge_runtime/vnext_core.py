@@ -194,7 +194,11 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "ADS copy_solve tip: opens context['workspace'] via api.de.open_workspace(context['workspace']), "
             "generates netlist via api.db.open_design('lib:cell:schematic', api.db.DesignMode.READ_ONLY).generate_netlist(), "
             "runs keysight.edatoolbox.ads.CircuitSimulator().run_netlist(netlist, output_dir=...), and reads .ds via "
-            "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy and reads reports via api.post.get_solution_data(...)."
+            "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy and reads reports via api.post.get_solution_data(...). "
+            "Long solves (EM/large circuits): copy_solve runs in an isolated sibling copy without locking the live window and has "
+            "independent solver budget max_runtime_seconds (default 3600s AEDT / 1800s ADS) + stall_timeout_seconds (default 900s). "
+            "Pass wait_seconds=20 only for quick circuit sims if you want inline completion; if eda.run returns state='running' "
+            "(detached=True), report the job_id and current progress to the user and end the turn — do NOT spin-loop eda.job(action='wait')."
         ),
         "inputSchema": _obj_schema(
             {
@@ -249,6 +253,28 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 300,
+                    "description": (
+                        "Initial synchronous wait window (seconds) before detaching copy_solve "
+                        "(never kills the remote solver; omit or pass 0 to detach immediately, "
+                        "or pass 15-30 for quick circuit sims)."
+                    ),
+                },
+                "max_runtime_seconds": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 86400,
+                    "description": (
+                        "Remote solver execution budget in seconds for copy_solve "
+                        "(default 3600s for AnsysEM, 1800s for ADS; independent of wait_seconds)."
+                    ),
+                },
+                "stall_timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400,
+                    "description": (
+                        "No-progress watchdog in seconds for copy_solve (default 900s; 0 disables)."
+                    ),
                 },
                 "consume_staging": {
                     "type": "boolean",
@@ -272,7 +298,8 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "verified_memory (action='remember'), or cancel a running solve. "
             "Do NOT auto-call action='accept' or 'rollback' after a live_patch unless the user "
             "explicitly asks — leave live_patch jobs pending so the engineer can review and click "
-            "Accept or Revert in the UI."
+            "Accept or Revert in the UI. For long detached copy_solve jobs, prefer action='status' "
+            "or let the UI progress/completion notification handle waiting instead of polling action='wait'."
         ),
         "inputSchema": _obj_schema(
             {
@@ -523,6 +550,7 @@ class VNextControlPlane:
         self._live_cache: dict[str, dict[str, Any]] = {}
         self._live_cache_lock = threading.RLock()
         self._backoff: dict[str, tuple[int, float]] = {}
+        self._job_sync_lock = threading.Lock()
 
     def close(self) -> None:
         with self._transport_lock:
@@ -1116,6 +1144,8 @@ class VNextControlPlane:
         workspace: str | None = None,
         cellview: str | None = None,
         wait_seconds: int | None = None,
+        max_runtime_seconds: int | None = None,
+        stall_timeout_seconds: int | None = None,
         consume_staging: bool = False,
     ) -> dict[str, Any]:
         short_eda = normalize_eda_short(eda)
@@ -1290,7 +1320,18 @@ class VNextControlPlane:
         )
 
         effective_wait = (
-            int(wait_seconds) if wait_seconds is not None else (60 if mode == "live_patch" else 30)
+            int(wait_seconds) if wait_seconds is not None else (60 if mode == "live_patch" else 0)
+        )
+        default_budget = 3600 if short_eda == "ansysem" else 1800
+        effective_max_runtime = (
+            max(30, min(int(max_runtime_seconds), 86400))
+            if max_runtime_seconds is not None
+            else default_budget
+        )
+        effective_stall = (
+            max(0, min(int(stall_timeout_seconds), 86400))
+            if stall_timeout_seconds is not None
+            else 900
         )
         wire_payload: dict[str, Any] = {
             "mutating": is_mutating,
@@ -1313,6 +1354,8 @@ class VNextControlPlane:
                 else None
             ),
             "wait_seconds": effective_wait,
+            "max_runtime_seconds": effective_max_runtime,
+            "stall_timeout_seconds": effective_stall,
         }
 
         try:
@@ -1359,6 +1402,10 @@ class VNextControlPlane:
             "evidence_paths": data.get("evidence_paths") or [],
             "program_result": data.get("program_result"),
             "validation_result": data.get("validation_result"),
+            "progress": data.get("progress"),
+            "elapsed_seconds": data.get("elapsed_seconds"),
+            "max_runtime_seconds": effective_max_runtime,
+            "stall_timeout_seconds": effective_stall,
             "workspace": data.get("workspace") or inferred_workspace,
             "cellview": data.get("cellview") or inferred_cellview,
             "error": resp_dict.get("error"),
@@ -1419,9 +1466,29 @@ class VNextControlPlane:
                 "mode": mode,
                 "state": state,
                 "summary": summary_clean,
+                "progress": payload_updates.get("progress"),
+                "elapsed_seconds": payload_updates.get("elapsed_seconds"),
                 "metrics": payload_updates["metrics"],
             },
         )
+        if (
+            mode == "copy_solve"
+            and remote_job_id
+            and state in {"queued", "running", "accepted"}
+            and effective_wait > 0
+        ):
+            inline_deadline = time.monotonic() + min(int(effective_wait), 300)
+            while updated["state"] in {"queued", "running", "accepted"}:
+                remaining = inline_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(1.0, remaining))
+                updated, _ = self._poll_job_once(updated, spec=spec)
+            state = updated["state"]
+            payload_updates = dict(updated.get("payload") or payload_updates)
+            rollback_mode = updated["rollback_mode"]
+            rollback_ready = updated["rollback_ready"]
+
         if mode == "live_patch" and state == "passed":
             self.events.publish(
                 "patch.ready",
@@ -1430,14 +1497,14 @@ class VNextControlPlane:
                     "connection_id": spec.connection_id,
                     "eda": short_eda,
                     "summary": summary_clean,
-                    "diff_summary": payload_updates["diff_summary"],
+                    "diff_summary": payload_updates.get("diff_summary"),
                     "rollback_mode": rollback_mode,
                     **({"rollback_scope": rollback_scope} if rollback_scope else {}),
                     **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
                     **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
                     "rollback_ready": rollback_ready,
-                    "workspace": payload_updates["workspace"],
-                    "cellview": payload_updates["cellview"],
+                    "workspace": payload_updates.get("workspace"),
+                    "cellview": payload_updates.get("cellview"),
                 },
             )
 
@@ -1453,31 +1520,55 @@ class VNextControlPlane:
                     )
                     staging_consumed = True
 
+        detached = mode == "copy_solve" and state in {"queued", "running", "accepted"}
+        err_obj = payload_updates.get("error") or resp_dict.get("error")
         return {
             "job_id": updated["job_id"],
             "connection_id": spec.connection_id,
             "eda": short_eda,
             "mode": mode,
             "status": state,
+            "state": state,
+            **({"detached": True} if detached else {}),
+            **(
+                {
+                    "next_action": (
+                        f"Isolated copy_solve detached in background "
+                        f"(budget={effective_max_runtime}s, stall={effective_stall}s). "
+                        f"Report job_id={updated['job_id']} and progress to the user and end the turn; "
+                        "do not spin-loop eda.job(action='wait')."
+                    )
+                }
+                if detached
+                else {}
+            ),
             "summary": summary_clean,
-            "diff_summary": payload_updates["diff_summary"],
+            "diff_summary": payload_updates.get("diff_summary"),
             "rollback_mode": rollback_mode,
             **({"rollback_scope": rollback_scope} if rollback_scope else {}),
             **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
             **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
             "rollback_ready": rollback_ready,
-            "metrics": payload_updates["metrics"],
-            "artifacts": payload_updates["artifacts"],
-            "evidence_paths": payload_updates["evidence_paths"],
-            "program_result": payload_updates["program_result"],
-            "validation_result": payload_updates["validation_result"],
+            **({"progress": payload_updates["progress"]} if payload_updates.get("progress") is not None else {}),
+            **(
+                {"elapsed_seconds": payload_updates["elapsed_seconds"]}
+                if payload_updates.get("elapsed_seconds") is not None
+                else {}
+            ),
+            "max_runtime_seconds": effective_max_runtime,
+            "stall_timeout_seconds": effective_stall,
+            "metrics": payload_updates.get("metrics"),
+            "artifacts": payload_updates.get("artifacts", []),
+            "evidence_paths": payload_updates.get("evidence_paths", []),
+            "program_result": payload_updates.get("program_result"),
+            "validation_result": payload_updates.get("validation_result"),
             **(
                 {"staging_consumed": True, "consumed_group_ids": consumed_group_ids}
                 if staging_consumed
                 else {}
             ),
             **({"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}),
-            **({"error": resp_dict["error"]} if resp_dict.get("error") else {}),
+            **({"error": err_obj} if err_obj else {}),
         }
 
     # ── Primitive 4: eda.job ──────────────────────────────────────────────────
@@ -1630,46 +1721,7 @@ class VNextControlPlane:
             "running",
             "accepted",
         }:
-            resp = self._request(
-                spec,
-                operation="vnext.job_status",
-                payload={"mutating": False, "job_id": current["remote_job_id"]},
-                purpose=f"Poll durable EDA job {job_id}",
-            )
-            resp_dict = resp.to_dict()
-            data = _extract_data(resp_dict)
-            if resp.status == "passed" and data:
-                new_state = str(data.get("state") or current["state"])
-                payload_updates = {}
-                for field in (
-                    "metrics",
-                    "artifacts",
-                    "evidence_paths",
-                    "diff_summary",
-                    "program_result",
-                    "validation_result",
-                    "error",
-                ):
-                    if field in data and data[field] is not None:
-                        payload_updates[field] = data[field]
-                current = self.jobs.update(
-                    job_id,
-                    state=new_state,
-                    rollback_mode=data.get("rollback_mode"),
-                    rollback_ready=data.get("rollback_ready"),
-                    payload_updates=payload_updates,
-                )
-                self.events.publish(
-                    "job.progress",
-                    {
-                        "job_id": job_id,
-                        "connection_id": spec.connection_id,
-                        "eda": current["eda"],
-                        "mode": current["mode"],
-                        "state": current["state"],
-                        "metrics": current["payload"].get("metrics"),
-                    },
-                )
+            current, _ = self._poll_job_once(current, spec=spec)
             if action != "wait" or current["state"] not in {"queued", "running", "accepted"}:
                 break
             remaining = deadline - time.monotonic()
@@ -1678,6 +1730,115 @@ class VNextControlPlane:
             time.sleep(min(0.5, remaining))
 
         return self._job_view(current, action=action)
+
+    def _poll_job_once(
+        self,
+        record: dict[str, Any],
+        *,
+        spec: ConnectionSpec | None = None,
+        probe_timeout_seconds: float | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        """Poll one remote durable job once, sync local store, and publish SSE updates."""
+        job_id = record["job_id"]
+        if not record.get("remote_job_id"):
+            return record, False
+        resolved_spec = spec or self.registry.resolve(connection_id=record["connection_id"])
+        prev_state = str(record["state"])
+        prev_progress = (record.get("payload") or {}).get("progress")
+        resp = self._request(
+            resolved_spec,
+            operation="vnext.job_status",
+            payload={"mutating": False, "job_id": record["remote_job_id"]},
+            purpose=f"Poll durable EDA job {job_id}",
+            timeout_seconds=probe_timeout_seconds,
+        )
+        resp_dict = resp.to_dict()
+        data = _extract_data(resp_dict)
+        if resp.status != "passed" or not data:
+            return record, False
+        raw_state = str(data.get("state") or prev_state)
+        new_state = "failed" if raw_state == "orphaned" else raw_state
+        payload_updates: dict[str, Any] = {}
+        for field in (
+            "metrics",
+            "artifacts",
+            "evidence_paths",
+            "diff_summary",
+            "program_result",
+            "validation_result",
+            "progress",
+            "elapsed_seconds",
+            "error",
+        ):
+            if field in data and data[field] is not None:
+                payload_updates[field] = data[field]
+        updated = self.jobs.update(
+            job_id,
+            state=new_state,
+            rollback_mode=data.get("rollback_mode"),
+            rollback_ready=data.get("rollback_ready"),
+            payload_updates=payload_updates,
+        )
+        new_progress = (updated.get("payload") or {}).get("progress")
+        changed = (new_state != prev_state) or (new_progress != prev_progress)
+        if changed:
+            self.events.publish(
+                "job.progress",
+                {
+                    "job_id": job_id,
+                    "connection_id": resolved_spec.connection_id,
+                    "eda": updated["eda"],
+                    "mode": updated["mode"],
+                    "state": updated["state"],
+                    "summary": updated["summary"],
+                    "progress": new_progress,
+                    "elapsed_seconds": (updated.get("payload") or {}).get("elapsed_seconds"),
+                    "metrics": (updated.get("payload") or {}).get("metrics"),
+                },
+            )
+            if prev_state in {"queued", "running", "accepted"} and new_state not in {
+                "queued",
+                "running",
+                "accepted",
+            }:
+                self.events.publish(
+                    "job.completed",
+                    {
+                        "job_id": job_id,
+                        "connection_id": resolved_spec.connection_id,
+                        "eda": updated["eda"],
+                        "mode": updated["mode"],
+                        "state": new_state,
+                        "summary": updated["summary"],
+                        "diff_summary": (updated.get("payload") or {}).get("diff_summary"),
+                        "metrics": (updated.get("payload") or {}).get("metrics"),
+                        "program_result": (updated.get("payload") or {}).get("program_result"),
+                        "error": (updated.get("payload") or {}).get("error"),
+                        "elapsed_seconds": (updated.get("payload") or {}).get("elapsed_seconds"),
+                    },
+                )
+        return updated, changed
+
+    def sync_active_jobs(self, *, probe_timeout_seconds: float = 8.0) -> list[dict[str, Any]]:
+        """Background-poll active remote jobs so SSE updates DSH UI without LLM polling."""
+        if not self._job_sync_lock.acquire(blocking=False):
+            return []
+        try:
+            active = self.jobs.list_active(limit=30)
+            results: list[dict[str, Any]] = []
+            if not active:
+                return results
+            for record in active:
+                if not record.get("remote_job_id"):
+                    continue
+                with contextlib.suppress(Exception):
+                    updated, _ = self._poll_job_once(
+                        record, probe_timeout_seconds=probe_timeout_seconds
+                    )
+                    results.append(updated)
+            return results
+        finally:
+            self._job_sync_lock.release()
 
     @staticmethod
     def _job_view(record: dict[str, Any], *, action: str, **extra: Any) -> dict[str, Any]:
@@ -1699,12 +1860,29 @@ class VNextControlPlane:
             "accepted": record["accepted"],
             "rolled_back": record["rolled_back"],
             "diff_summary": payload.get("diff_summary"),
+            **({"progress": payload["progress"]} if payload.get("progress") is not None else {}),
+            **(
+                {"elapsed_seconds": payload["elapsed_seconds"]}
+                if payload.get("elapsed_seconds") is not None
+                else {}
+            ),
+            **(
+                {"max_runtime_seconds": payload["max_runtime_seconds"]}
+                if payload.get("max_runtime_seconds") is not None
+                else {}
+            ),
+            **(
+                {"stall_timeout_seconds": payload["stall_timeout_seconds"]}
+                if payload.get("stall_timeout_seconds") is not None
+                else {}
+            ),
             "metrics": payload.get("metrics"),
             "artifacts": payload.get("artifacts", []),
             "evidence_paths": payload.get("evidence_paths", []),
             "program_result": payload.get("program_result"),
             "validation_result": payload.get("validation_result"),
             **({"error": payload["error"]} if payload.get("error") else {}),
+            "created_at": record["created_at"],
             "updated_at": record["updated_at"],
             **extra,
         }
@@ -1807,6 +1985,8 @@ class VNextMCPHandler:
                     workspace=arguments.get("workspace"),
                     cellview=arguments.get("cellview"),
                     wait_seconds=arguments.get("wait_seconds"),
+                    max_runtime_seconds=arguments.get("max_runtime_seconds"),
+                    stall_timeout_seconds=arguments.get("stall_timeout_seconds"),
                     consume_staging=bool(arguments.get("consume_staging", False)),
                 )
             elif name == "eda.run":
@@ -1822,6 +2002,8 @@ class VNextMCPHandler:
                     workspace=arguments.get("workspace"),
                     cellview=arguments.get("cellview"),
                     wait_seconds=arguments.get("wait_seconds"),
+                    max_runtime_seconds=arguments.get("max_runtime_seconds"),
+                    stall_timeout_seconds=arguments.get("stall_timeout_seconds"),
                     consume_staging=bool(arguments.get("consume_staging", False)),
                 )
             elif name == "eda.job":

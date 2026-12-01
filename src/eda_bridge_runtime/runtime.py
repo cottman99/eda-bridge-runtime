@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 import time
 from typing import Any
 
@@ -102,6 +104,8 @@ class Runtime:
 
         leases = []
         response = None
+        stop_heartbeat = threading.Event()
+        heartbeat_thread: threading.Thread | None = None
         try:
             needs_admission = getattr(
                 adapter, "requires_admission", lambda value: value.is_mutating
@@ -121,6 +125,20 @@ class Runtime:
                     request.run_id,
                     wait_seconds=min(300, float(request.payload.get("queue_timeout_seconds", 30))),
                 )
+
+            def _renew_loop() -> None:
+                while not stop_heartbeat.wait(20.0):
+                    for lease in leases:
+                        with contextlib.suppress(Exception):
+                            self.resources.renew(lease, ttl_seconds=90)
+
+            if leases:
+                heartbeat_thread = threading.Thread(
+                    target=_renew_loop,
+                    name=f"eda-lease-hb-{request.run_id[-8:]}",
+                    daemon=True,
+                )
+                heartbeat_thread.start()
 
             def assert_current() -> None:
                 check_cancellation()
@@ -169,6 +187,10 @@ class Runtime:
                 error=facts,
             )
         finally:
+            stop_heartbeat.set()
+            if heartbeat_thread is not None:
+                with contextlib.suppress(Exception):
+                    heartbeat_thread.join(timeout=1.0)
             for lease in reversed(leases):
                 if response is None or response.status == "uncertain":
                     self.resources.mark_uncertain(lease)

@@ -188,6 +188,19 @@ class VNextJobStore:
             ).fetchall()
             return [self._row_to_dict(row) for row in rows]
 
+    def list_active(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM vnext_jobs
+                WHERE state IN ('queued', 'running', 'accepted')
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(limit, 200)),),
+            ).fetchall()
+            return [self._row_to_dict(row) for row in rows]
+
     def supersede_open_in_place_patches(
         self,
         *,

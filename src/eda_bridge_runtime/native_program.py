@@ -104,7 +104,9 @@ def native_program_capability_contract() -> dict[str, Any]:
         },
         "limits": {
             "required": ["timeout_seconds", "max_output_bytes"],
+            "optional": ["stall_timeout_seconds"],
             "timeout_seconds": [1, 86_400],
+            "stall_timeout_seconds": [0, 86_400],
             "max_output_bytes": [1_024, 16_777_216],
         },
     }
@@ -320,9 +322,11 @@ def validate_native_program(value: Any) -> dict[str, Any]:
         raise ValueError("validation.required_artifacts must be declared in scope.artifacts")
 
     limits = _exact_object(
-        plan["limits"], name="limits", fields={"timeout_seconds", "max_output_bytes"}
+        plan["limits"],
+        name="limits",
+        fields={"timeout_seconds", "max_output_bytes", "stall_timeout_seconds"},
     )
-    if set(limits) != {"timeout_seconds", "max_output_bytes"}:
+    if not {"timeout_seconds", "max_output_bytes"}.issubset(set(limits)):
         raise ValueError("limits requires timeout_seconds and max_output_bytes")
     timeout = limits["timeout_seconds"]
     max_output = limits["max_output_bytes"]
@@ -334,6 +338,13 @@ def validate_native_program(value: Any) -> dict[str, Any]:
         or not 1024 <= max_output <= 16_777_216
     ):
         raise ValueError("limits.max_output_bytes must be between 1024 and 16777216")
+    stall_timeout = limits.get("stall_timeout_seconds")
+    if stall_timeout is not None and (
+        isinstance(stall_timeout, bool)
+        or not isinstance(stall_timeout, int)
+        or not 0 <= stall_timeout <= 86_400
+    ):
+        raise ValueError("limits.stall_timeout_seconds must be between 0 and 86400")
 
     if effect == "observe":
         if artifacts:
@@ -387,7 +398,11 @@ def validate_native_program(value: Any) -> dict[str, Any]:
             "program": normalized_validation,
             "required_artifacts": required_artifacts,
         },
-        "limits": {"timeout_seconds": timeout, "max_output_bytes": max_output},
+        "limits": {
+            "timeout_seconds": timeout,
+            "max_output_bytes": max_output,
+            **({"stall_timeout_seconds": stall_timeout} if stall_timeout is not None else {}),
+        },
     }
     normalized["program_id"] = (
         str(plan["program_id"]) if "program_id" in plan else _derive_program_id(normalized)

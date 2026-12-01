@@ -151,13 +151,19 @@ class VNextHTTPServer:
         }
 
     def _sync_loop(self) -> None:
+        last_job_sync = 0.0
         while not self._stop_event.wait(self.sync_interval_seconds):
             try:
                 self.control.sync_remote_staging(
                     respect_backoff=True, probe_timeout_seconds=8.0
                 )
             except Exception:
-                continue
+                pass
+            now = time.monotonic()
+            if now - last_job_sync >= max(2.5, self.sync_interval_seconds):
+                last_job_sync = now
+                with contextlib.suppress(Exception):
+                    self.control.sync_active_jobs(probe_timeout_seconds=8.0)
 
     def _write_state(self, info: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)

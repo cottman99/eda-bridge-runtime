@@ -596,6 +596,59 @@ window.__ModuleLoader__.load({
       return raw || String(inst?.eda || "EDA").toUpperCase();
     }
 
+    function formatDuration(seconds) {
+      const s = Math.max(0, Math.floor(Number(seconds) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+      return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+    }
+
+    function jobElapsedSeconds(job, nowMsVal) {
+      if (job && ["running", "queued", "accepted"].includes(job.state) && job.created_at) {
+        const start = Date.parse(job.created_at);
+        if (!Number.isNaN(start)) return Math.max(0, Math.floor((nowMsVal - start) / 1000));
+      }
+      const raw = job?.elapsed_seconds ?? job?.payload?.elapsed_seconds;
+      return typeof raw === "number" ? Math.max(0, Math.round(raw)) : null;
+    }
+
+    function dispatchChatPrompt(promptText, dockEl) {
+      if (typeof document === "undefined") return false;
+      const root = dockEl?.closest("form, [data-testid*='composer'], main, body") || document.body;
+      const textareas = Array.from(root.querySelectorAll("textarea")).filter(
+        (el) => !el.closest("[data-eda-modal]") && !el.disabled && el.offsetParent !== null,
+      );
+      const target = textareas[0] || Array.from(document.querySelectorAll("textarea")).find(
+        (el) => !el.closest("[data-eda-modal]") && !el.disabled && el.offsetParent !== null,
+      );
+      if (target) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+        if (setter) setter.call(target, promptText);
+        else target.value = promptText;
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+        target.focus();
+        setTimeout(() => {
+          const box = target.closest("form, div") || root;
+          const sendBtn = box.querySelector(
+            "button[type='submit']:not(:disabled), button[aria-label*='Send' i]:not(:disabled), button[aria-label*='发送']:not(:disabled)",
+          );
+          if (sendBtn) {
+            sendBtn.click();
+          } else {
+            target.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }),
+            );
+          }
+        }, 50);
+        return true;
+      }
+      try { navigator.clipboard?.writeText(promptText); } catch {}
+      return false;
+    }
+
     function shortSessionLabel(inst) {
       const s = inst?.active_session;
       if (!s) return inst?.reachable === true ? "ready" : inst?.reachable === false ? "offline" : "";
@@ -619,6 +672,14 @@ window.__ModuleLoader__.load({
       const [policyTipDismissed, setPolicyTipDismissed] = useState(() => {
         try { return localStorage.getItem("eda_bridge_policy_tip_v1") === "1"; } catch { return false; }
       });
+      const [autoAnalyze, setAutoAnalyze] = useState(() => {
+        try { return localStorage.getItem("eda_bridge_auto_analyze_v1") === "1"; } catch { return false; }
+      });
+      const [nowMs, setNowMs] = useState(() => Date.now());
+      const autoAnalyzeRef = useRef(autoAnalyze);
+      autoAnalyzeRef.current = autoAnalyze;
+      const autoTriggeredRef = useRef(new Set());
+      const seenActiveIdsRef = useRef(new Set());
 
       // L2 Modal state
       const [modalView, setModalView] = useState("nodes"); // "nodes" | "add"
@@ -696,6 +757,19 @@ window.__ModuleLoader__.load({
             client.fetchTopology(false).then((t) => active && setTopo(t)).catch(() => {});
           } else if (ev === "staging.updated" || ev === "staging.dispatched") {
             setBatch(data?.batch || data);
+          } else if (ev === "job.completed") {
+            client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
+            if (
+              autoAnalyzeRef.current &&
+              data?.mode === "copy_solve" &&
+              data?.job_id &&
+              !autoTriggeredRef.current.has(data.job_id)
+            ) {
+              autoTriggeredRef.current.add(data.job_id);
+              const prompt = `EDA 后台仿真 ${data.job_id} (${data.eda}/${data.state}) 已完成：${data.summary || ""}。请用 eda_job(job_id="${data.job_id}", action="status") 读取完整指标与结果并总结分析。`;
+              dispatchChatPrompt(prompt, dockRef.current);
+              void client.jobAction(data.job_id, "accept").then(() => client.fetchJobs()).then((r) => active && r && setJobs(r.jobs || [])).catch(() => {});
+            }
           } else {
             client.fetchJobs().then((r) => active && setJobs(r.jobs || [])).catch(() => {});
             if (ev === "patch.accepted" || ev === "job.accepted") {
@@ -705,6 +779,20 @@ window.__ModuleLoader__.load({
         }, () => void maybeRefreshEndpoint());
         return () => { active = false; unsub(); };
       }, [client]);
+
+      // Live 1s elapsed timer only while at least one job is actively running
+      const hasRunningJob = (jobs || []).some((j) => ["running", "queued", "accepted"].includes(j.state));
+      useEffect(() => {
+        for (const j of jobs || []) {
+          if (["running", "queued", "accepted"].includes(j.state)) seenActiveIdsRef.current.add(j.job_id);
+        }
+      }, [jobs]);
+      useEffect(() => {
+        if (!hasRunningJob) return undefined;
+        setNowMs(Date.now());
+        const id = setInterval(() => setNowMs(Date.now()), 1000);
+        return () => clearInterval(id);
+      }, [hasRunningJob]);
 
       // Close L1 popover on outside click / Escape
       useEffect(() => {
@@ -741,9 +829,19 @@ window.__ModuleLoader__.load({
       const otherCount = Math.max(0, allInstalls.length - (focusedInst ? 1 : 0));
 
       const hasGroups = Boolean(batch && batch.state !== "consumed" && Array.isArray(batch.groups) && batch.groups.length > 0);
-      const activeJobs = (jobs || []).filter(
-        (j) => j.state === "running" || (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back),
-      );
+      const activeJobs = (jobs || []).filter((j) => {
+        if (["running", "queued", "accepted"].includes(j.state)) return true;
+        if (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back) return true;
+        if (
+          j.mode === "copy_solve" &&
+          ["passed", "failed", "cancelled", "uncertain"].includes(j.state) &&
+          !j.accepted
+        ) {
+          const ageMs = Date.now() - Date.parse(j.updated_at || j.created_at || "");
+          return seenActiveIdsRef.current.has(j.job_id) || (!Number.isNaN(ageMs) && ageMs <= 10 * 60 * 1000);
+        }
+        return false;
+      });
 
       async function handleRefresh() {
         setRefreshing(true);
@@ -1113,19 +1211,85 @@ window.__ModuleLoader__.load({
           const rbScope = job.rollback_scope || job.payload?.rollback_scope || "";
           const rbWarn = job.rollback_warning || job.payload?.rollback_warning || "";
           const isDiskRevert = rbScope === "to_last_disk_save";
+          const isActiveSolve = ["running", "queued", "accepted"].includes(job.state);
+          const isFinishedSolve = job.mode === "copy_solve" && !isActiveSolve;
+          const prog = job.progress || job.payload?.progress;
+          const progDetail = prog?.detail || prog?.phase || "";
+          const elapsed = jobElapsedSeconds(job, nowMs);
+          const errMsg = job.error?.message || job.payload?.error?.message || "";
+          const mainText = isActiveSolve && progDetail
+            ? `${progDetail} · ${job.diff_summary || job.summary}`
+            : (isFinishedSolve && job.state !== "passed" && errMsg)
+              ? `${job.summary} — ${errMsg}`
+              : (job.diff_summary || job.summary);
+          const dotClass = isActiveSolve
+            ? "eda-dot eda-dot-busy"
+            : (job.state === "failed" || job.state === "uncertain")
+              ? "eda-dot eda-dot-err"
+              : job.state === "cancelled"
+                ? "eda-dot eda-dot-off"
+                : "eda-dot";
           return React.createElement(
             "div",
             { key: job.job_id, className: "eda-strip", "data-eda-job": job.state },
-            React.createElement("span", { className: `eda-dot${job.state === "running" ? " eda-dot-busy" : ""}` }),
+            React.createElement("span", { className: dotClass }),
             React.createElement("span", { className: "eda-tag" }, `${String(job.eda || "").toUpperCase()}·${job.mode === "live_patch" ? "PATCH" : "SOLVE"}`),
-            React.createElement("span", { className: "eda-trunc", style: { maxWidth: 320 } }, job.diff_summary || job.summary),
+            React.createElement("span", { className: "eda-trunc", style: { maxWidth: 320 }, title: mainText }, mainText),
+            elapsed !== null && React.createElement("span", { className: "eda-muted", style: { flex: "none" } }, formatDuration(elapsed)),
             React.createElement("span", { className: "eda-spacer" }),
-            job.state === "running" && React.createElement(
+            isActiveSolve && job.mode === "copy_solve" && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: `eda-btn ${autoAnalyze ? "eda-btn-pri" : "eda-btn-out"}`,
+                title: "完成后自动通知 Agent 读取结果并分析",
+                style: { height: 22, padding: "0 7px", fontSize: 11 },
+                onClick: () => {
+                  const next = !autoAnalyze;
+                  setAutoAnalyze(next);
+                  try { localStorage.setItem("eda_bridge_auto_analyze_v1", next ? "1" : "0"); } catch {}
+                },
+              },
+              React.createElement("span", null, autoAnalyze ? "Auto✓" : "Auto"),
+            ),
+            isActiveSolve && React.createElement(
               "button",
               {
                 type: "button",
                 className: "eda-btn eda-btn-danger",
+                title: "Cancel running solve",
                 onClick: () => void client.jobAction(job.job_id, "cancel").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
+              },
+              React.createElement(Svg, { d: ICONS.x, size: 12 }),
+            ),
+            isFinishedSolve && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: "eda-btn eda-btn-pri",
+                title: "Ask Agent to read and analyze completed solve results",
+                onClick: () => {
+                  const prompt = `请用 eda_job(job_id="${job.job_id}", action="status") 读取后台仿真结果（${job.eda}/${job.state}：${job.summary || ""}）并总结分析。`;
+                  dispatchChatPrompt(prompt, dockRef.current);
+                  void client.jobAction(job.job_id, "accept")
+                    .then(() => client.fetchJobs())
+                    .then((jr) => { if (jr) setJobs(jr.jobs || []); })
+                    .catch(() => {});
+                },
+              },
+              React.createElement(Svg, { d: ICONS.check, size: 12 }),
+              React.createElement("span", { className: "eda-hide-sm" }, "Analyze"),
+            ),
+            isFinishedSolve && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: "eda-btn eda-btn-icon eda-btn-out",
+                title: "Dismiss",
+                onClick: () => void client.jobAction(job.job_id, "accept")
+                  .then(() => client.fetchJobs())
+                  .then((jr) => { if (jr) setJobs(jr.jobs || []); })
+                  .catch(() => {}),
               },
               React.createElement(Svg, { d: ICONS.x, size: 12 }),
             ),

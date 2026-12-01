@@ -224,6 +224,9 @@ export function formatTurnContext(batch, jobs, topology, focus) {
     lines.push(
       "Direct MCP runtime: use eda_context, eda_docs, eda_inspect, eda_run, eda_job directly — do NOT load legacy CLI skills or run shell commands. For routine parameter/property edits, make at most 1 eda_inspect (skip if target/names are already clear) + 1 eda_run(mode='live_patch') that reads back and returns plain JSON values directly (omit redundant validate_code).",
     );
+    lines.push(
+      "Long solves (copy_solve): runs in an isolated sibling copy without locking the live window. Pass wait_seconds=20 only for quick circuit sims; if eda_run returns state='running' (detached=true), report job_id and progress and END the turn — never spin-loop eda_job(action='wait').",
+    );
     for (const node of nodes.slice(0, 6)) {
       const instText = (node.installs || [])
         .slice(0, 6)
@@ -255,10 +258,20 @@ export function formatTurnContext(batch, jobs, topology, focus) {
     );
   }
   const active = (jobs || []).filter(
-    (j) => j.state === "running" || (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back),
+    (j) =>
+      ["running", "queued", "accepted"].includes(j.state) ||
+      (j.mode === "live_patch" && j.state === "passed" && !j.accepted && !j.rolled_back) ||
+      (j.mode === "copy_solve" && ["passed", "failed", "cancelled"].includes(j.state) && !j.accepted),
   );
-  for (const j of active.slice(0, 3)) {
-    lines.push(`[EDA Job ${j.job_id} | ${j.eda}/${j.mode} | ${j.state} | rollback=${j.rollback_mode}] ${j.summary}`);
+  for (const j of active.slice(0, 4)) {
+    const p = j.payload || {};
+    const prog = j.progress || p.progress;
+    const progText = prog && (prog.detail || prog.phase) ? ` progress=${prog.detail || prog.phase}` : "";
+    const elapsed = j.elapsed_seconds ?? p.elapsed_seconds;
+    const elapsedText = typeof elapsed === "number" ? ` elapsed=${elapsed}s` : "";
+    lines.push(
+      `[EDA Job ${j.job_id} | ${j.eda}/${j.mode} | ${j.state} | rollback=${j.rollback_mode}${progText}${elapsedText}] ${j.summary}`,
+    );
   }
   return lines.length > 0 ? lines.join("\n") : "";
 }
