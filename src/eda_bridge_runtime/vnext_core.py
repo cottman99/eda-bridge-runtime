@@ -141,6 +141,13 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                         "Optional explicit workspace/project path when not using Staged Batch."
                     ),
                 },
+                "cellview": {
+                    "type": "string",
+                    "description": (
+                        "Optional explicit target cellview/design (e.g. 'MMIC_LNA_lib:OMN:layout' "
+                        "or 'Diff_Via:diffViaNominal') when editing a non-active open design."
+                    ),
+                },
                 "wait_seconds": {
                     "type": "integer",
                     "minimum": 0,
@@ -211,6 +218,13 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": (
                         "Optional explicit workspace/project path when not using Staged Batch."
+                    ),
+                },
+                "cellview": {
+                    "type": "string",
+                    "description": (
+                        "Optional explicit target cellview/design (e.g. 'MMIC_LNA_lib:OMN:layout' "
+                        "or 'Diff_Via:diffViaNominal') when editing a non-active open design."
                     ),
                 },
                 "wait_seconds": {
@@ -1079,6 +1093,7 @@ class VNextControlPlane:
         connection: str | None = None,
         node: str | None = None,
         workspace: str | None = None,
+        cellview: str | None = None,
         wait_seconds: int | None = None,
         consume_staging: bool = False,
     ) -> dict[str, Any]:
@@ -1151,6 +1166,7 @@ class VNextControlPlane:
                     "batch_id": batch.get("batch_id") if relevant_groups else None,
                     "fingerprints": [g.get("cellview_fingerprint") for g in relevant_groups],
                     "workspace": workspace,
+                    "cellview": str(cellview).strip() if cellview else None,
                     "branch_name": str(branch_name).strip() if branch_name else None,
                 },
                 sort_keys=True,
@@ -1213,7 +1229,11 @@ class VNextControlPlane:
         unique_cellviews = sorted(
             {str(g.get("cellview")).strip() for g in relevant_groups if g.get("cellview")}
         )
-        inferred_cellview = unique_cellviews[0] if len(unique_cellviews) == 1 else None
+        explicit_cellview = str(cellview).strip() if cellview else None
+        inferred_cellview = (
+            explicit_cellview
+            or (unique_cellviews[0] if len(unique_cellviews) == 1 else None)
+        )
 
         job = self.jobs.create(
             idempotency_key=idempotency_key,
@@ -1717,6 +1737,7 @@ class VNextMCPHandler:
                     connection=arguments.get("connection"),
                     node=arguments.get("node"),
                     workspace=arguments.get("workspace"),
+                    cellview=arguments.get("cellview"),
                     wait_seconds=arguments.get("wait_seconds"),
                     consume_staging=bool(arguments.get("consume_staging", False)),
                 )
@@ -1731,6 +1752,7 @@ class VNextMCPHandler:
                     connection=arguments.get("connection"),
                     node=arguments.get("node"),
                     workspace=arguments.get("workspace"),
+                    cellview=arguments.get("cellview"),
                     wait_seconds=arguments.get("wait_seconds"),
                     consume_staging=bool(arguments.get("consume_staging", False)),
                 )
