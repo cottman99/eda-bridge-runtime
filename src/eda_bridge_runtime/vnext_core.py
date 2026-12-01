@@ -26,6 +26,7 @@ from .vnext_jobs import VALID_ROLLBACK_MODES, VNextJobStore
 
 MCP_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 VNEXT_SERVER_INFO = {"name": "eda-bridge-vnext", "version": __version__}
+VALID_EDIT_POLICIES = ("in_place", "branch_design", "isolated_copy")
 
 
 def _obj_schema(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -164,8 +165,11 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "Execute official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining run(api, context)). Runtime automatically handles idempotency, "
             "fingerprint drift checks, focus/lock safety, and job receipts. Prefer eda.inspect "
-            "for read-only queries; use mode='live_patch' for supervised GUI edits, "
-            "and mode='copy_solve' for protected copies/solves."
+            "for read-only queries. Under default edit_policy='in_place', use mode='live_patch' "
+            "on the currently open design (never auto-saving, with native Undo rollback) without "
+            "creating new windows, branches, or copies unless requested or edit_policy requires it. "
+            "Pass branch_name for same-workspace/project branching; use mode='copy_solve' for "
+            "isolated_copy or heavy/offline EM solves."
         ),
         "inputSchema": _obj_schema(
             {
@@ -185,6 +189,13 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                 "validate_code": {
                     "type": "string",
                     "description": "Optional Python defining def validate(api, context) -> dict.",
+                },
+                "branch_name": {
+                    "type": "string",
+                    "description": (
+                        "Optional sibling design/cell name inside the same open ADS library or "
+                        "AEDT project (only when edit_policy='branch_design' or explicitly asked)."
+                    ),
                 },
                 "node": {
                     "type": "string",
@@ -337,6 +348,7 @@ class FocusStore:
             "schema_version": 1,
             "mode": "auto",
             "locked": False,
+            "edit_policy": "in_place",
             "connection_id": None,
             "node_id": None,
             "eda": None,
@@ -357,6 +369,8 @@ class FocusStore:
                 merged.update({k: raw.get(k) for k in merged if k in raw})
                 if merged.get("mode") not in {"auto", "focus"}:
                     merged["mode"] = "auto"
+                if merged.get("edit_policy") not in VALID_EDIT_POLICIES:
+                    merged["edit_policy"] = "in_place"
                 merged["locked"] = bool(merged.get("locked")) and merged["mode"] == "focus"
                 return merged
             except (OSError, ValueError):
@@ -372,16 +386,31 @@ class FocusStore:
         workspace: str | None = None,
         label: str | None = None,
         locked: bool = False,
+        edit_policy: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
+            existing = self.get()
+            eff_policy = (
+                edit_policy
+                if edit_policy in VALID_EDIT_POLICIES
+                else (
+                    existing.get("edit_policy")
+                    if existing.get("edit_policy") in VALID_EDIT_POLICIES
+                    else "in_place"
+                )
+            )
+            if edit_policy is not None and edit_policy not in VALID_EDIT_POLICIES:
+                raise ValueError(f"edit_policy must be one of {VALID_EDIT_POLICIES}")
             if mode == "auto" or not connection_id:
                 state = self.default_state()
+                state["edit_policy"] = eff_policy
                 state["updated_at"] = utc_now()
             else:
                 state = {
                     "schema_version": 1,
                     "mode": "focus",
                     "locked": bool(locked),
+                    "edit_policy": eff_policy,
                     "connection_id": str(connection_id),
                     "node_id": str(node_id) if node_id else None,
                     "eda": normalize_eda_short(eda) if eda else None,
@@ -681,9 +710,10 @@ class VNextControlPlane:
         connection_id: str | None = None,
         workspace: str | None = None,
         locked: bool = False,
+        edit_policy: str | None = None,
     ) -> dict[str, Any]:
         if mode == "auto" or not connection_id:
-            return self.focus.clear()
+            return self.focus.set(mode="auto", edit_policy=edit_policy)
         spec = self.registry.resolve(connection_id=connection_id)
         short = normalize_eda_short(spec.eda) or spec.eda
         ws_name = Path(workspace).name if workspace else None
@@ -697,6 +727,7 @@ class VNextControlPlane:
             workspace=workspace,
             label=label,
             locked=bool(locked),
+            edit_policy=edit_policy,
         )
 
     def topology(self, *, refresh: bool = False) -> dict[str, Any]:
@@ -1044,6 +1075,7 @@ class VNextControlPlane:
         mode: str,
         summary: str,
         validate_code: str | None = None,
+        branch_name: str | None = None,
         connection: str | None = None,
         node: str | None = None,
         workspace: str | None = None,
@@ -1119,6 +1151,7 @@ class VNextControlPlane:
                     "batch_id": batch.get("batch_id") if relevant_groups else None,
                     "fingerprints": [g.get("cellview_fingerprint") for g in relevant_groups],
                     "workspace": workspace,
+                    "branch_name": str(branch_name).strip() if branch_name else None,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1220,6 +1253,7 @@ class VNextControlPlane:
             "mode": mode,
             "code": code,
             "validate_code": validate_code,
+            "branch_name": str(branch_name).strip() or None if branch_name else None,
             "summary": summary_clean,
             "patch_id": patch_id,
             "workspace": inferred_workspace,
@@ -1693,6 +1727,7 @@ class VNextMCPHandler:
                     mode=str(arguments["mode"]),
                     summary=str(arguments["summary"]),
                     validate_code=arguments.get("validate_code"),
+                    branch_name=arguments.get("branch_name"),
                     connection=arguments.get("connection"),
                     node=arguments.get("node"),
                     workspace=arguments.get("workspace"),

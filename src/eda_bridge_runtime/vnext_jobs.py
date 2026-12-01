@@ -12,7 +12,9 @@ from typing import Any
 
 from .protocol import utc_now
 
-VALID_ROLLBACK_MODES = frozenset({"transaction", "inverse", "revert_unsaved", "none"})
+VALID_ROLLBACK_MODES = frozenset(
+    {"transaction", "aedt_undo", "delete_branch", "inverse", "revert_unsaved", "none"}
+)
 
 
 class VNextJobStore:

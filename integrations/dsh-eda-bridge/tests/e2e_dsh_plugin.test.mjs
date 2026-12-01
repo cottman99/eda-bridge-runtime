@@ -213,9 +213,13 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     };
     const passedJob = { ...failedJob, job_id: "vj_passed_1", state: "passed", summary: "passed live patch" };
     assert.equal(formatTurnContextInjection(null, [failedJob]), null);
-    const libCtx = formatLibTurnContext(null, [failedJob, passedJob], null, null);
+    const libCtx = formatLibTurnContext(null, [failedJob, passedJob], {
+      nodes: [{ node_id: "eda-server", kind: "ssh", host: "eda-server", installs: [] }],
+      focus: { mode: "auto", edit_policy: "in_place" },
+    }, null);
     assert.ok(!libCtx.includes("vj_failed_1"));
     assert.ok(libCtx.includes("vj_passed_1"));
+    assert.match(libCtx, /edit_policy=in_place/);
   } finally {
     for (const d of disposers) d();
     assert.equal(registeredTools.size, 0);

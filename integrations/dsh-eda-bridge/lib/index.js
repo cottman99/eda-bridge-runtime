@@ -206,13 +206,21 @@ export function formatTurnContext(batch, jobs, topology, focus) {
   const nodes = Array.isArray(topology?.nodes) ? topology.nodes : [];
   if (nodes.length > 0) {
     const f = focus || topology?.focus || {};
+    const editPolicy = f.edit_policy || "in_place";
     let focusNote = "mode=auto (choose autonomously from prompt or ask if ambiguous)";
     if (f.mode === "focus" && f.connection_id) {
       focusNote = f.locked
         ? `LOCKED focus=${f.connection_id}${f.workspace ? ` workspace=${f.workspace}` : ""} (mutating eda_run restricted to this target)`
         : `soft focus=${f.connection_id}${f.workspace ? ` workspace=${f.workspace}` : ""} (default for implicit requests; explicit cross-node/project routing allowed)`;
     }
-    lines.push(`[EDA Environment | ${focusNote}]`);
+    lines.push(`[EDA Environment | ${focusNote} | edit_policy=${editPolicy}]`);
+    lines.push(
+      editPolicy === "branch_design"
+        ? "Edit policy=branch_design: for mutating edits, pass branch_name on eda_run(mode='live_patch') to create/modify a sibling design inside the SAME open workspace/project (never auto-save)."
+        : editPolicy === "isolated_copy"
+          ? "Edit policy=isolated_copy: for mutating edits, prefer eda_run(mode='copy_solve') on a protected sibling disk copy."
+          : "Edit policy=in_place (default): for mutating edits, call eda_run(mode='live_patch') directly on the current open design without creating new windows/branches/copies (never auto-save; supports native Undo rollback). Only use branch_name or copy_solve if explicitly asked or for heavy EM solves.",
+    );
     for (const node of nodes.slice(0, 6)) {
       const instText = (node.installs || [])
         .slice(0, 6)

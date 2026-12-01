@@ -740,3 +740,40 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
         )
     finally:
         control.close()
+
+
+def test_edit_policy_persists_across_focus_updates_and_forwards_branch_name(tmp_path: Path) -> None:
+    control, adapters, _ = _make_setup(tmp_path)
+    try:
+        # Default policy is in_place
+        assert control.focus.get()["edit_policy"] == "in_place"
+
+        # Switching policy in auto mode preserves auto and sets branch_design
+        f1 = control.set_focus(mode="auto", edit_policy="branch_design")
+        assert f1["mode"] == "auto"
+        assert f1["edit_policy"] == "branch_design"
+
+        # Setting focus without edit_policy preserves previously chosen edit_policy
+        f2 = control.set_focus(mode="focus", connection_id="ads-display4", locked=False)
+        assert f2["mode"] == "focus"
+        assert f2["edit_policy"] == "branch_design"
+
+        # Switching back to in_place keeps focused target intact
+        f3 = control.set_focus(
+            mode="focus", connection_id="ads-display4", locked=False, edit_policy="in_place"
+        )
+        assert f3["connection_id"] == "ads-display4"
+        assert f3["edit_policy"] == "in_place"
+
+        # branch_name is forwarded to backend transport when specified
+        res = control.run(
+            eda="ads",
+            mode="live_patch",
+            branch_name="coupler_opt1",
+            summary="Test branch_name forwarding",
+            code="def run(api, context):\n    return {'ok': True}\n",
+        )
+        assert res["status"] == "passed"
+        assert adapters["ads-display4"].run_calls[-1].payload["branch_name"] == "coupler_opt1"
+    finally:
+        control.close()

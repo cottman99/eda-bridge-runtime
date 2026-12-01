@@ -466,15 +466,31 @@ class VNextHTTPServer:
                         self._send_json(200, {"memory": mem})
                         return
                     if path == "/v1/focus":
+                        cur = outer.control.focus.get()
                         req_mode = str(
                             body.get("mode")
-                            or ("focus" if body.get("connection_id") else "auto")
+                            or (
+                                "focus"
+                                if body.get("connection_id")
+                                else (
+                                    cur.get("mode")
+                                    if "edit_policy" in body and "connection_id" not in body
+                                    else "auto"
+                                )
+                            )
                         )
                         focus_state = outer.control.set_focus(
                             mode=req_mode,
-                            connection_id=body.get("connection_id"),
-                            workspace=body.get("workspace"),
-                            locked=bool(body.get("locked", False)),
+                            connection_id=body.get("connection_id")
+                            if "connection_id" in body
+                            else cur.get("connection_id"),
+                            workspace=body.get("workspace")
+                            if "workspace" in body
+                            else cur.get("workspace"),
+                            locked=bool(
+                                body.get("locked") if "locked" in body else cur.get("locked", False)
+                            ),
+                            edit_policy=body.get("edit_policy"),
                         )
                         outer.control.events.publish(
                             "topology.updated", outer.control.topology(refresh=False)
@@ -526,15 +542,31 @@ class VNextHTTPServer:
                         self._send_json(200, batch)
                         return
                     if parsed.path == "/v1/focus":
+                        cur = outer.control.focus.get()
                         req_mode = str(
                             body.get("mode")
-                            or ("focus" if body.get("connection_id") else "auto")
+                            or (
+                                "focus"
+                                if body.get("connection_id")
+                                else (
+                                    cur.get("mode")
+                                    if "edit_policy" in body and "connection_id" not in body
+                                    else "auto"
+                                )
+                            )
                         )
                         focus_state = outer.control.set_focus(
                             mode=req_mode,
-                            connection_id=body.get("connection_id"),
-                            workspace=body.get("workspace"),
-                            locked=bool(body.get("locked", False)),
+                            connection_id=body.get("connection_id")
+                            if "connection_id" in body
+                            else cur.get("connection_id"),
+                            workspace=body.get("workspace")
+                            if "workspace" in body
+                            else cur.get("workspace"),
+                            locked=bool(
+                                body.get("locked") if "locked" in body else cur.get("locked", False)
+                            ),
+                            edit_policy=body.get("edit_policy"),
                         )
                         outer.control.events.publish(
                             "topology.updated", outer.control.topology(refresh=False)

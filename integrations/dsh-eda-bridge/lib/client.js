@@ -610,12 +610,15 @@ window.__ModuleLoader__.load({
     function EdaDock() {
       injectCssOnce();
       const [client, setClient] = useState(null);
-      const [topo, setTopo] = useState({ focus: { mode: "auto", locked: false }, nodes: [], summary: { node_count: 0, install_count: 0, reachable_count: 0, live_session_count: 0 } });
+      const [topo, setTopo] = useState({ focus: { mode: "auto", locked: false, edit_policy: "in_place" }, nodes: [], summary: { node_count: 0, install_count: 0, reachable_count: 0, live_session_count: 0 } });
       const [batch, setBatch] = useState(null);
       const [jobs, setJobs] = useState([]);
       const [popOpen, setPopOpen] = useState(false);
       const [modalOpen, setModalOpen] = useState(false);
       const [refreshing, setRefreshing] = useState(false);
+      const [policyTipDismissed, setPolicyTipDismissed] = useState(() => {
+        try { return localStorage.getItem("eda_bridge_policy_tip_v1") === "1"; } catch { return false; }
+      });
 
       // L2 Modal state
       const [modalView, setModalView] = useState("nodes"); // "nodes" | "add"
@@ -900,6 +903,51 @@ window.__ModuleLoader__.load({
           ),
           React.createElement(
             "div",
+            {
+              style: {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "6px 10px",
+                borderBottom: "1px solid var(--eda-border)",
+                fontSize: 11.5,
+              },
+            },
+            React.createElement("span", { className: "eda-muted", style: { fontFamily: "inherit" } }, "修改模式"),
+            React.createElement(
+              "div",
+              { style: { display: "flex", alignItems: "center", gap: 4 } },
+              ...[
+                { id: "in_place", label: "原位改", title: "默认：直接在当前打开设计原位修改（不自动存盘、支持 Revert 撤回）" },
+                { id: "branch_design", label: "同工程分支", title: "在同一 Workspace/Project 下新建/复制 Design 再改" },
+                { id: "isolated_copy", label: "隔离副本", title: "在磁盘隔离副本上修改或求解" },
+              ].map((opt) => {
+                const activePol = (focus.edit_policy || "in_place") === opt.id;
+                return React.createElement(
+                  "button",
+                  {
+                    key: opt.id,
+                    type: "button",
+                    className: `eda-btn${activePol ? " eda-btn-active" : ""}`,
+                    style: { height: 22, padding: "0 7px", fontSize: 11 },
+                    title: opt.title,
+                    "data-eda-policy": opt.id,
+                    onClick: () => void handleSetFocus({
+                      mode: focus.mode || "auto",
+                      connection_id: focus.connection_id || null,
+                      workspace: focus.workspace || null,
+                      locked: Boolean(focus.locked),
+                      edit_policy: opt.id,
+                    }),
+                  },
+                  React.createElement("span", null, opt.label),
+                );
+              }),
+            ),
+          ),
+          React.createElement(
+            "div",
             { className: "eda-pop-body" },
             nodes.length === 0
               ? React.createElement("div", { style: { padding: "14px 8px", textAlign: "center", color: "var(--eda-fg-3)" } }, "No EDA machines configured yet.")
@@ -992,6 +1040,36 @@ window.__ModuleLoader__.load({
               onClick: () => openModal(nodes.length > 0 ? "nodes" : "add"),
             },
             React.createElement(Svg, { d: ICONS.gear, size: 14 }),
+          ),
+        ),
+
+        // One-time gentle first-use policy hint (dismissed permanently via localStorage)
+        !policyTipDismissed && allInstalls.length > 0 && React.createElement(
+          "div",
+          {
+            className: "eda-strip",
+            "data-eda-policy-tip": "v1",
+            style: { fontSize: 11.5, color: "var(--eda-fg-2)" },
+          },
+          React.createElement("span", { className: "eda-dot" }),
+          React.createElement(
+            "span",
+            { className: "eda-trunc" },
+            "默认「原位直接改」(不自动存盘、支持 Revert 撤回)，可点胶囊切为「同工程分支」或「隔离副本」",
+          ),
+          React.createElement("span", { className: "eda-spacer" }),
+          React.createElement(
+            "button",
+            {
+              type: "button",
+              className: "eda-btn eda-btn-out",
+              style: { height: 22, padding: "0 8px", fontSize: 11 },
+              onClick: () => {
+                try { localStorage.setItem("eda_bridge_policy_tip_v1", "1"); } catch {}
+                setPolicyTipDismissed(true);
+              },
+            },
+            React.createElement("span", null, "知道了"),
           ),
         ),
 
