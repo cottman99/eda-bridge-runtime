@@ -118,6 +118,21 @@ class MockRemoteAdapter(Transport):
                             "patch_id": request.payload["patch_id"],
                             "diff_summary": "Updated M4 trace width by +2 um on RF_IN",
                             "rollback_mode": "none" if mode == "inspect" else self.rollback_mode,
+                            "rollback_scope": (
+                                "none"
+                                if mode == "inspect"
+                                else (
+                                    "atomic_branch"
+                                    if request.payload.get("branch_name")
+                                    else getattr(self, "rollback_scope", "patch_only")
+                                )
+                            ),
+                            **(
+                                {"rollback_warning": getattr(self, "rollback_warning")}
+                                if (mode == "live_patch" and not request.payload.get("branch_name") and getattr(self, "rollback_warning", None))
+                                else {}
+                            ),
+                            "pre_modified": bool(getattr(self, "pre_modified", False)),
                             "rollback_ready": False if mode == "inspect" else (self.rollback_mode != "none"),
                             "program_result": {"updated_shapes": 2},
                             "validation_result": {"status": "passed"},
@@ -777,3 +792,69 @@ def test_edit_policy_persists_across_focus_updates_and_forwards_branch_name(tmp_
         assert adapters["ads-display4"].run_calls[-1].payload["branch_name"] == "coupler_opt1"
     finally:
         control.close()
+
+
+def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path) -> None:
+    control, adapters, _ = _make_setup(tmp_path, rollback_mode="revert_unsaved")
+    try:
+        # 1. Patch 1 on lib:c1:layout (clean -> patch_only)
+        p1 = control.run(
+            eda="ads",
+            mode="live_patch",
+            cellview="lib:c1:layout",
+            summary="Patch 1 on c1",
+            code="def run(api, context):\n    return {'step': 1}\n",
+        )
+        assert p1["rollback_scope"] == "patch_only"
+        assert p1["pre_modified"] is False
+        assert "rollback_warning" not in p1
+
+        # 2. Patch on different cellview lib:c2:layout -> must NOT supersede c1
+        p_other = control.run(
+            eda="ads",
+            mode="live_patch",
+            cellview="lib:c2:layout",
+            summary="Patch on c2",
+            code="def run(api, context):\n    return {'step': 2}\n",
+        )
+        assert control.jobs.get(p1["job_id"])["rollback_ready"] is True
+        assert control.jobs.get(p1["job_id"])["accepted"] is False
+
+        # 3. Branch patch on lib:c1:layout -> must NOT supersede in-place p1
+        adapters["ads-display4"].rollback_mode = "delete_branch"
+        p_branch = control.run(
+            eda="ads",
+            mode="live_patch",
+            cellview="lib:c1:layout",
+            branch_name="c1_opt",
+            summary="Branch patch on c1",
+            code="def run(api, context):\n    return {'step': 3}\n",
+        )
+        assert p_branch["rollback_scope"] == "atomic_branch"
+        assert control.jobs.get(p1["job_id"])["rollback_ready"] is True
+
+        # 4. Stacked in-place Patch 2 on lib:c1:layout -> supersedes p1, keeps p_other & p_branch ready
+        adapters["ads-display4"].rollback_mode = "revert_unsaved"
+        adapters["ads-display4"].pre_modified = True
+        adapters["ads-display4"].rollback_scope = "to_last_disk_save"
+        adapters["ads-display4"].rollback_warning = "Prior unsaved edits exist."
+        p2 = control.run(
+            eda="ads",
+            mode="live_patch",
+            cellview="lib:c1:layout",
+            summary="Patch 2 stacked on c1",
+            code="def run(api, context):\n    return {'step': 4}\n",
+        )
+        assert p2["rollback_scope"] == "to_last_disk_save"
+        assert p2["pre_modified"] is True
+        assert p2["rollback_warning"] == "Prior unsaved edits exist."
+
+        p1_after = control.jobs.get(p1["job_id"])
+        assert p1_after["accepted"] is True
+        assert p1_after["rollback_ready"] is False
+        assert p1_after["payload"]["superseded_by"] == p2["job_id"]
+        assert control.jobs.get(p_other["job_id"])["rollback_ready"] is True
+        assert control.jobs.get(p_branch["job_id"])["rollback_ready"] is True
+    finally:
+        control.close()
+

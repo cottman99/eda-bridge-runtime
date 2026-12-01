@@ -102,8 +102,10 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "Execute read-only official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining def run(api, context) -> dict) against live open sessions without "
             "transactions, project copies, or undo bars. "
-            "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs "
-            "(inst.bbox, inst.parameters); return JSON-serializable primitives (float/str/dict/list) only. "
+            "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs. "
+            "inst.bbox is a BoxF (read .x1, .y1, .x2, .y2 — NOT iterable); inst.parameters is a "
+            "collection with NO .keys() (iterate `for p in inst.parameters:` or index `inst.parameters['name'].value`). "
+            "Return JSON-serializable primitives (float/str/dict/list) only. "
             "AEDT 3D Layout tip: attaches live without copying .aedt; api delegates directly to "
             "Hfss3dLayout (both api.modeler and api.app.modeler work). Use "
             "api.modeler.geometries[name].obounding_box (plus placement_layer, net_name); "
@@ -170,13 +172,28 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "title": "Run Mutating or Copy-Solve EDA Python Program",
         "description": (
             "Execute official Keysight ADS or Ansys PyAEDT/PyEDB Python "
-            "(defining run(api, context)). Runtime automatically handles idempotency, "
+            "(defining def run(api, context) -> dict). Runtime automatically handles idempotency, "
             "fingerprint drift checks, focus/lock safety, and job receipts. Prefer eda.inspect "
             "for read-only queries. Under default edit_policy='in_place', use mode='live_patch' "
-            "on the currently open design (never auto-saving, with native Undo rollback) without "
-            "creating new windows, branches, or copies unless requested or edit_policy requires it. "
-            "Pass branch_name for same-workspace/project branching; use mode='copy_solve' for "
-            "isolated_copy or heavy/offline EM solves."
+            "on the currently open design (never auto-saving) without creating new windows, "
+            "branches, or copies unless requested or edit_policy requires it. "
+            "ADS live_patch tip: context['design'] is already resolved to the target open design "
+            "(pass cellview='lib:cell:view' for a non-active open window) and auto-wrapped in "
+            "db_uu.Transaction — mutate directly and trigger PCell callbacks when updating parameters: "
+            "e.g. `inst = context['design'].instances['L1']; inst.parameters['nturns'].value = '4.0'; "
+            "api.de.db.invoke_parameter_changed_callback(inst, ['nturns'])` (this immediately recomputes "
+            "derived PDK parameters such as L and regenerates PCell layout artwork inside the transaction, "
+            "so run() can read back updated params and inst.bbox (.x1/.y1/.x2/.y2) in ONE call without extra inspect loops). "
+            "Return plain JSON primitives (str/float/dict/list; NEVER return Design/Instance/Param/BoxF objects). "
+            "validate_code is optional: omit for routine parameter edits where run() returns readback values directly; "
+            "when used, return {'status': 'passed', ...} using verified attrs only. "
+            "AEDT tip: api exposes Hfss3dLayout methods directly in BOTH live_patch and copy_solve "
+            "(use api.modeler, api.variable_manager, api.analyze_setup, api.post — do NOT rely on api.app in copy_solve). "
+            "In live_patch, aedt_undo undoes 1 step (pass branch_name for atomic multi-step geometry edits). "
+            "ADS copy_solve tip: opens context['workspace'] via api.de.open_workspace(context['workspace']), "
+            "generates netlist via api.db.open_design('lib:cell:schematic', api.db.DesignMode.READ_ONLY).generate_netlist(), "
+            "runs keysight.edatoolbox.ads.CircuitSimulator().run_netlist(netlist, output_dir=...), and reads .ds via "
+            "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy and reads reports via api.post.get_solution_data(...)."
         ),
         "inputSchema": _obj_schema(
             {
@@ -1191,6 +1208,9 @@ class VNextControlPlane:
                     "summary": existing["summary"],
                     "diff_summary": payload.get("diff_summary"),
                     "rollback_mode": existing["rollback_mode"],
+                    **({"rollback_scope": payload["rollback_scope"]} if payload.get("rollback_scope") else {}),
+                    **({"rollback_warning": payload["rollback_warning"]} if payload.get("rollback_warning") else {}),
+                    **({"pre_modified": payload["pre_modified"]} if "pre_modified" in payload else {}),
                     "rollback_ready": existing["rollback_ready"],
                     "metrics": payload.get("metrics"),
                     "artifacts": payload.get("artifacts", []),
@@ -1326,6 +1346,8 @@ class VNextControlPlane:
         rollback_ready = bool(data.get("rollback_ready", False)) and rollback_mode != "none"
         remote_patch_id = str(data.get("patch_id") or patch_id)
 
+        rollback_scope = str(data.get("rollback_scope") or ("none" if rollback_mode == "none" else ""))
+        rollback_warning = data.get("rollback_warning")
         payload_updates = {
             "diff_summary": data.get("diff_summary") or summary_clean,
             "metrics": data.get("metrics"),
@@ -1337,9 +1359,16 @@ class VNextControlPlane:
             "cellview": data.get("cellview") or inferred_cellview,
             "error": resp_dict.get("error"),
         }
+        if rollback_scope:
+            payload_updates["rollback_scope"] = rollback_scope
+        if rollback_warning:
+            payload_updates["rollback_warning"] = str(rollback_warning)
+        if "pre_modified" in data:
+            payload_updates["pre_modified"] = bool(data["pre_modified"])
         if mode == "inspect":
             rollback_mode = "none"
             rollback_ready = False
+            payload_updates["rollback_scope"] = "none"
         updated = self.jobs.update(
             job["job_id"],
             state=state,
@@ -1350,6 +1379,32 @@ class VNextControlPlane:
             remote_patch_id=remote_patch_id,
             payload_updates=payload_updates,
         )
+
+        if (
+            mode == "live_patch"
+            and state == "passed"
+            and not branch_name
+            and rollback_mode in {"revert_unsaved", "aedt_undo", "transaction"}
+        ):
+            superseded = self.jobs.supersede_open_in_place_patches(
+                connection_id=spec.connection_id,
+                cellview=payload_updates.get("cellview"),
+                new_job_id=updated["job_id"],
+            )
+            for sup in superseded:
+                self.events.publish(
+                    "job.progress",
+                    {
+                        "job_id": sup["job_id"],
+                        "connection_id": spec.connection_id,
+                        "eda": short_eda,
+                        "mode": sup["mode"],
+                        "state": sup["state"],
+                        "accepted": True,
+                        "rollback_ready": False,
+                        "superseded_by": updated["job_id"],
+                    },
+                )
 
         self.events.publish(
             "job.progress",
@@ -1373,6 +1428,9 @@ class VNextControlPlane:
                     "summary": summary_clean,
                     "diff_summary": payload_updates["diff_summary"],
                     "rollback_mode": rollback_mode,
+                    **({"rollback_scope": rollback_scope} if rollback_scope else {}),
+                    **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
+                    **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
                     "rollback_ready": rollback_ready,
                     "workspace": payload_updates["workspace"],
                     "cellview": payload_updates["cellview"],
@@ -1400,6 +1458,9 @@ class VNextControlPlane:
             "summary": summary_clean,
             "diff_summary": payload_updates["diff_summary"],
             "rollback_mode": rollback_mode,
+            **({"rollback_scope": rollback_scope} if rollback_scope else {}),
+            **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
+            **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
             "rollback_ready": rollback_ready,
             "metrics": payload_updates["metrics"],
             "artifacts": payload_updates["artifacts"],
@@ -1627,6 +1688,9 @@ class VNextControlPlane:
             "status": "ok" if record["state"] != "failed" else "failed",
             "summary": record["summary"],
             "rollback_mode": record["rollback_mode"],
+            **({"rollback_scope": payload["rollback_scope"]} if payload.get("rollback_scope") else {}),
+            **({"rollback_warning": payload["rollback_warning"]} if payload.get("rollback_warning") else {}),
+            **({"pre_modified": payload["pre_modified"]} if "pre_modified" in payload else {}),
             "rollback_ready": record["rollback_ready"],
             "accepted": record["accepted"],
             "rolled_back": record["rolled_back"],

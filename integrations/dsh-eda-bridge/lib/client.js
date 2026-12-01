@@ -1109,46 +1109,52 @@ window.__ModuleLoader__.load({
         ),
 
         // Transient Bar 2: Active Live Patch / Solve action bar
-        ...activeJobs.slice(0, 2).map((job) => React.createElement(
-          "div",
-          { key: job.job_id, className: "eda-strip", "data-eda-job": job.state },
-          React.createElement("span", { className: `eda-dot${job.state === "running" ? " eda-dot-busy" : ""}` }),
-          React.createElement("span", { className: "eda-tag" }, `${String(job.eda || "").toUpperCase()}·${job.mode === "live_patch" ? "PATCH" : "SOLVE"}`),
-          React.createElement("span", { className: "eda-trunc", style: { maxWidth: 320 } }, job.diff_summary || job.summary),
-          React.createElement("span", { className: "eda-spacer" }),
-          job.state === "running" && React.createElement(
-            "button",
-            {
-              type: "button",
-              className: "eda-btn eda-btn-danger",
-              onClick: () => void client.jobAction(job.job_id, "cancel").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
-            },
-            React.createElement(Svg, { d: ICONS.x, size: 12 }),
-          ),
-          job.mode === "live_patch" && job.state === "passed" && React.createElement(
-            "button",
-            {
-              type: "button",
-              className: "eda-btn eda-btn-pri",
-              onClick: () => void client.jobAction(job.job_id, "accept")
-                .then(() => Promise.all([client.fetchJobs(), client.fetchStaging()]))
-                .then(([jr, sr]) => { if (jr) setJobs(jr.jobs || []); if (sr) setBatch(sr); })
-                .catch(() => {}),
-            },
-            React.createElement(Svg, { d: ICONS.check, size: 12 }),
-            React.createElement("span", { className: "eda-hide-sm" }, "Accept"),
-          ),
-          job.mode === "live_patch" && job.rollback_ready && React.createElement(
-            "button",
-            {
-              type: "button",
-              className: "eda-btn eda-btn-out",
-              onClick: () => void client.jobAction(job.job_id, "rollback").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
-            },
-            React.createElement(Svg, { d: ICONS.undo, size: 12 }),
-            React.createElement("span", { className: "eda-hide-sm" }, "Revert"),
-          ),
-        )),
+        ...activeJobs.slice(0, 2).map((job) => {
+          const rbScope = job.rollback_scope || job.payload?.rollback_scope || "";
+          const rbWarn = job.rollback_warning || job.payload?.rollback_warning || "";
+          const isDiskRevert = rbScope === "to_last_disk_save";
+          return React.createElement(
+            "div",
+            { key: job.job_id, className: "eda-strip", "data-eda-job": job.state },
+            React.createElement("span", { className: `eda-dot${job.state === "running" ? " eda-dot-busy" : ""}` }),
+            React.createElement("span", { className: "eda-tag" }, `${String(job.eda || "").toUpperCase()}·${job.mode === "live_patch" ? "PATCH" : "SOLVE"}`),
+            React.createElement("span", { className: "eda-trunc", style: { maxWidth: 320 } }, job.diff_summary || job.summary),
+            React.createElement("span", { className: "eda-spacer" }),
+            job.state === "running" && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: "eda-btn eda-btn-danger",
+                onClick: () => void client.jobAction(job.job_id, "cancel").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
+              },
+              React.createElement(Svg, { d: ICONS.x, size: 12 }),
+            ),
+            job.mode === "live_patch" && job.state === "passed" && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: "eda-btn eda-btn-pri",
+                onClick: () => void client.jobAction(job.job_id, "accept")
+                  .then(() => Promise.all([client.fetchJobs(), client.fetchStaging()]))
+                  .then(([jr, sr]) => { if (jr) setJobs(jr.jobs || []); if (sr) setBatch(sr); })
+                  .catch(() => {}),
+              },
+              React.createElement(Svg, { d: ICONS.check, size: 12 }),
+              React.createElement("span", { className: "eda-hide-sm" }, "Accept"),
+            ),
+            job.mode === "live_patch" && job.rollback_ready && React.createElement(
+              "button",
+              {
+                type: "button",
+                className: `eda-btn eda-btn-out${isDiskRevert ? " eda-btn-danger" : ""}`,
+                title: rbWarn || "Revert this live patch",
+                onClick: () => void client.jobAction(job.job_id, "rollback").then(() => client.fetchJobs()).then((r) => r && setJobs(r.jobs || [])).catch(() => {}),
+              },
+              React.createElement(Svg, { d: ICONS.undo, size: 12 }),
+              React.createElement("span", { className: "eda-hide-sm" }, isDiskRevert ? "Revert (to disk)" : "Revert"),
+            ),
+          );
+        }),
 
         // L2: Dedicated Environment Center Modal (portaled to document.body with self-contained opaque palette)
         modalOpen && (() => {

@@ -219,7 +219,10 @@ export function formatTurnContext(batch, jobs, topology, focus) {
         ? "Edit policy=branch_design: for mutating edits, pass branch_name on eda_run(mode='live_patch') to create/modify a sibling design inside the SAME open workspace/project (never auto-save)."
         : editPolicy === "isolated_copy"
           ? "Edit policy=isolated_copy: for mutating edits, prefer eda_run(mode='copy_solve') on a protected sibling disk copy."
-          : "Edit policy=in_place (default): for mutating edits, call eda_run(mode='live_patch') directly on the current open design without creating new windows/branches/copies (never auto-save; supports native Undo rollback). Only use branch_name or copy_solve if explicitly asked or for heavy EM solves.",
+          : "Edit policy=in_place (default): for mutating edits, call eda_run(mode='live_patch') directly on the current open design without creating new windows/branches/copies (never auto-save; honest rollback via ADS revert_unsaved or AEDT single-step Undo). Only use branch_name or copy_solve if explicitly asked or for heavy EM solves.",
+    );
+    lines.push(
+      "Direct MCP runtime: use eda_context, eda_docs, eda_inspect, eda_run, eda_job directly — do NOT load legacy CLI skills or run shell commands. For routine parameter/property edits, make at most 1 eda_inspect (skip if target/names are already clear) + 1 eda_run(mode='live_patch') that reads back and returns plain JSON values directly (omit redundant validate_code).",
     );
     for (const node of nodes.slice(0, 6)) {
       const instText = (node.installs || [])

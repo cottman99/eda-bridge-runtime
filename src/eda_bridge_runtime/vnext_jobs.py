@@ -188,6 +188,48 @@ class VNextJobStore:
             ).fetchall()
             return [self._row_to_dict(row) for row in rows]
 
+    def supersede_open_in_place_patches(
+        self,
+        *,
+        connection_id: str,
+        cellview: str | None,
+        new_job_id: str,
+    ) -> list[dict[str, Any]]:
+        """Auto-accept older unaccepted in-place patches on the same cellview (LIFO stack)."""
+        in_place_modes = {"revert_unsaved", "aedt_undo", "transaction"}
+        superseded: list[dict[str, Any]] = []
+        target_cv = str(cellview or "").strip() or None
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM vnext_jobs
+                WHERE connection_id = ?
+                  AND job_id != ?
+                  AND mode = 'live_patch'
+                  AND state = 'passed'
+                  AND accepted = 0
+                  AND rolled_back = 0
+                ORDER BY updated_at DESC
+                LIMIT 50
+                """,
+                (connection_id, new_job_id),
+            ).fetchall()
+            for row in rows:
+                rec = self._row_to_dict(row)
+                if rec["rollback_mode"] not in in_place_modes:
+                    continue
+                rec_cv = str((rec.get("payload") or {}).get("cellview") or "").strip() or None
+                if target_cv is not None and rec_cv is not None and rec_cv != target_cv:
+                    continue
+                upd = self.update(
+                    rec["job_id"],
+                    accepted=True,
+                    rollback_ready=False,
+                    payload_updates={"superseded_by": new_job_id},
+                )
+                superseded.append(upd)
+        return superseded
+
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         payload = json.loads(row["payload_json"]) if row["payload_json"] else {}
