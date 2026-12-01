@@ -293,7 +293,7 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
         assert st1["state"] == "running"
         assert st1["payload"]["progress"]["detail"] == "Adaptive Pass 2"
 
-        # Background tick 2 -> terminal passed + job.completed SSE event
+        # Background tick 2 -> terminal passed + job.completed SSE event (including output_workspace/artifact_root)
         ctrl.sync_active_jobs()
         st2 = ctrl.jobs.get(res["job_id"])
         assert st2["state"] == "passed"
@@ -316,5 +316,77 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
         acc_failed = ctrl.job(job_id=failed_job["job_id"], action="accept")
         assert acc_failed["status"] == "ok"
         assert acc_failed["accepted"] is True
+    finally:
+        ctrl.close()
+
+
+def test_systemd_scope_helpers_cpu_activity_and_artifact_propagation(tmp_path: Path, monkeypatch) -> None:
+    from eda_bridge_runtime import process_execution as pe
+
+    # 1. cgroup cpu.stat parser and scope command builder
+    cpu_stat = tmp_path / "cpu.stat"
+    cpu_stat.write_text("usage_usec 420000\nuser_usec 300000\n", encoding="utf-8")
+    assert pe._read_cgroup_cpu_usec(cpu_stat) == 420000
+
+    monkeypatch.setenv("EDA_BRIDGE_JOB_MEMORY_MAX", "16G")
+    monkeypatch.setenv("EDA_BRIDGE_JOB_CPU_QUOTA", "400%")
+    cmd = pe._build_scope_command(["python", "-c", "pass"], "eda-bridge-test.scope")
+    assert cmd[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=eda-bridge-test.scope"]
+    assert "MemoryMax=16G" in cmd
+    assert "CPUQuota=400%" in cmd
+    assert cmd[-3:] == ["python", "-c", "pass"]
+
+    # 2. Check artifact_root & output_workspace propagation through _poll_job_once and _job_view
+    class _ArtifactTransport:
+        def request(self, envelope: RequestEnvelope, timeout_seconds=None) -> ResponseEnvelope:
+            if envelope.operation == "vnext.job_status":
+                return ResponseEnvelope(
+                    request_id=envelope.request_id,
+                    run_id=envelope.run_id,
+                    status="passed",
+                    result={
+                        "data": {
+                            "state": "passed",
+                            "output_workspace": "/tmp/ws_patch_abc",
+                            "artifact_root": "/tmp/ws_patch_abc_artifacts",
+                            "metrics": {"S21_db": -1.1},
+                        }
+                    },
+                )
+            raise AssertionError(envelope.operation)
+
+        def close(self) -> None:
+            return None
+
+    reg = ConnectionRegistry(tmp_path / "conns2.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="ads-art-test",
+            eda="keysight-ads",
+            kind="local",
+            command=("echo",),
+            node_id="eda-server",
+            version="ADS 2027",
+        )
+    )
+    bus = EventBus()
+    ctrl = VNextControlPlane(reg, state_dir=tmp_path / "st", event_bus=bus, transport_factory=lambda _s: _ArtifactTransport())
+    try:
+        j = ctrl.jobs.create(
+            idempotency_key="art-prop-1",
+            connection_id="ads-art-test",
+            eda="ads",
+            mode="copy_solve",
+            summary="Simulate schematic",
+            state="running",
+            remote_job_id="rem_1",
+        )
+        ctrl.sync_active_jobs()
+        view = ctrl.job(job_id=j["job_id"], action="status")
+        assert view["output_workspace"] == "/tmp/ws_patch_abc"
+        assert view["artifact_root"] == "/tmp/ws_patch_abc_artifacts"
+        comp = [e for e in bus.recent(limit=20) if e["event"] == "job.completed"]
+        assert len(comp) == 1
+        assert comp[0]["data"]["artifact_root"] == "/tmp/ws_patch_abc_artifacts"
     finally:
         ctrl.close()

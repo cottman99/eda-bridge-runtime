@@ -196,8 +196,10 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "generates netlist via api.db.open_design('lib:cell:schematic', api.db.DesignMode.READ_ONLY).generate_netlist(), "
             "runs keysight.edatoolbox.ads.CircuitSimulator().run_netlist(netlist, output_dir=...), and reads .ds via "
             "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy and reads reports via api.post.get_solution_data(...). "
-            "Long solves (EM/large circuits): copy_solve runs in an isolated sibling copy without locking the live window and has "
-            "independent solver budget max_runtime_seconds (default 3600s AEDT / 1800s ADS) + stall_timeout_seconds (default 900s). "
+            "Long solves (EM/large circuits): copy_solve runs in an isolated sibling copy without locking the live window, "
+            "exposes context['helpers'] (AnsysEM: configure_discrete_sweep, solve_and_extract_sparams, preflight_summary, emit_progress; "
+            "ADS: run_schematic_sim, emit_progress), and promotes files written to context['artifact_root'] (plus auto summary.json / sparams.json / .sNp) "
+            "into the job's output artifact_root for fast readback. Solver budget defaults: max_runtime_seconds (3600s AEDT / 1800s ADS) + stall_timeout_seconds (900s). "
             "Pass wait_seconds=20 only for quick circuit sims if you want inline completion; if eda.run returns state='running' "
             "(detached=True), report the job_id and current progress to the user and end the turn — do NOT spin-loop eda.job(action='wait')."
         ),
@@ -1250,6 +1252,8 @@ class VNextControlPlane:
                     "metrics": payload.get("metrics"),
                     "artifacts": payload.get("artifacts", []),
                     "evidence_paths": payload.get("evidence_paths", []),
+                    **({"output_workspace": payload["output_workspace"]} if payload.get("output_workspace") else {}),
+                    **({"artifact_root": payload["artifact_root"]} if payload.get("artifact_root") else {}),
                     "program_result": payload.get("program_result"),
                     "validation_result": payload.get("validation_result"),
                 }
@@ -1425,6 +1429,11 @@ class VNextControlPlane:
             "cellview": data.get("cellview") or inferred_cellview,
             "error": resp_dict.get("error"),
         }
+        out_ws = data.get("output_workspace") or data.get("output_project")
+        if out_ws:
+            payload_updates["output_workspace"] = out_ws
+        if data.get("artifact_root"):
+            payload_updates["artifact_root"] = data.get("artifact_root")
         if rollback_scope:
             payload_updates["rollback_scope"] = rollback_scope
         if rollback_warning:
@@ -1575,6 +1584,8 @@ class VNextControlPlane:
             "metrics": payload_updates.get("metrics"),
             "artifacts": payload_updates.get("artifacts", []),
             "evidence_paths": payload_updates.get("evidence_paths", []),
+            **({"output_workspace": payload_updates["output_workspace"]} if payload_updates.get("output_workspace") else {}),
+            **({"artifact_root": payload_updates["artifact_root"]} if payload_updates.get("artifact_root") else {}),
             "program_result": payload_updates.get("program_result"),
             "validation_result": payload_updates.get("validation_result"),
             **(
@@ -1778,6 +1789,8 @@ class VNextControlPlane:
             "metrics",
             "artifacts",
             "evidence_paths",
+            "output_workspace",
+            "artifact_root",
             "diff_summary",
             "program_result",
             "validation_result",
@@ -1787,6 +1800,8 @@ class VNextControlPlane:
         ):
             if field in data and data[field] is not None:
                 payload_updates[field] = data[field]
+        if "output_workspace" not in payload_updates and data.get("output_project"):
+            payload_updates["output_workspace"] = data["output_project"]
         updated = self.jobs.update(
             job_id,
             state=new_state,
@@ -1827,6 +1842,8 @@ class VNextControlPlane:
                         "summary": updated["summary"],
                         "diff_summary": (updated.get("payload") or {}).get("diff_summary"),
                         "metrics": (updated.get("payload") or {}).get("metrics"),
+                        "output_workspace": (updated.get("payload") or {}).get("output_workspace"),
+                        "artifact_root": (updated.get("payload") or {}).get("artifact_root"),
                         "program_result": (updated.get("payload") or {}).get("program_result"),
                         "error": (updated.get("payload") or {}).get("error"),
                         "elapsed_seconds": (updated.get("payload") or {}).get("elapsed_seconds"),
@@ -1898,6 +1915,8 @@ class VNextControlPlane:
             "metrics": payload.get("metrics"),
             "artifacts": payload.get("artifacts", []),
             "evidence_paths": payload.get("evidence_paths", []),
+            **({"output_workspace": payload["output_workspace"]} if payload.get("output_workspace") else {}),
+            **({"artifact_root": payload["artifact_root"]} if payload.get("artifact_root") else {}),
             "program_result": payload.get("program_result"),
             "validation_result": payload.get("validation_result"),
             **({"error": payload["error"]} if payload.get("error") else {}),
