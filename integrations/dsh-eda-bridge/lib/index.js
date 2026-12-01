@@ -240,7 +240,7 @@ export function formatTurnContext(batch, jobs, topology, focus) {
     }
     if (batch.global_note) lines.push(`- Global note: ${batch.global_note}`);
     lines.push(
-      "Workflow: Staged items are ready immediately (no dispatch step needed). Use eda_inspect for read-only extraction across all open ADS cellviews (context['designs'], no window switch) and live AEDT sessions (no copy_solve needed). Pass consume_staging=true on your final eda_inspect/eda_run call once all staged items are handled.",
+      "Workflow: Staged items are ready immediately (no dispatch step needed). Use eda_inspect for read-only extraction across all open ADS cellviews (context['designs'], no window switch) and live AEDT sessions (api.modeler.geometries[name].obounding_box, no copy_solve needed). Pass consume_staging=true on each EDA's eda_inspect call (consumes only that EDA's groups on success, safe in parallel; skip unnecessary eda_docs calls when api/context hints suffice).",
     );
   }
   const active = (jobs || []).filter(

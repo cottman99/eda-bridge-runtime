@@ -101,11 +101,14 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "Execute read-only official Keysight ADS or Ansys PyAEDT/PyEDB Python "
             "(defining def run(api, context) -> dict) against live open sessions without "
             "transactions, project copies, or undo bars. "
-            "ADS tip: context['designs'] exposes all open cellviews read-only (no window switch needed). "
-            "AEDT 3D Layout tip: attaches live without copying .aedt; use obounding_box / "
-            "modeler.rectangles[name] / EDB primitives for real coordinates (avoid "
-            "geometries[name].bounding_box which can return [0,0,0,0]). "
-            "Set consume_staging=true on the final inspect call after handling all staged items."
+            "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs "
+            "(inst.bbox, inst.parameters); return JSON-serializable primitives (float/str/dict/list) only. "
+            "AEDT 3D Layout tip: attaches live without copying .aedt; api delegates directly to "
+            "Hfss3dLayout (both api.modeler and api.app.modeler work). Use "
+            "api.modeler.geometries[name].obounding_box (plus placement_layer, net_name); "
+            "Modeler3DLayout has NO .primitives, and avoid geometries[name].bounding_box which returns [0,0,0,0]. "
+            "Set consume_staging=true to atomically consume ONLY this EDA's staged groups upon success "
+            "(safe to pass in parallel on ADS and AEDT calls)."
         ),
         "inputSchema": _obj_schema(
             {
@@ -1323,16 +1326,16 @@ class VNextControlPlane:
             )
 
         staging_consumed = False
+        consumed_group_ids: list[str] = []
         if consume_staging and state == "passed":
-            target_batch_id = (
-                str(batch.get("batch_id"))
-                if batch.get("groups") and batch.get("batch_id")
-                else None
-            )
-            if target_batch_id or self.staging.snapshot().get("groups"):
-                self.staging.mark_consumed(target_batch_id)
-                self.sync_remote_staging(probe_timeout_seconds=6.0)
-                staging_consumed = True
+            target_ids = [str(g["group_id"]) for g in relevant_groups if g.get("group_id")]
+            if target_ids:
+                consumed_group_ids, _ = self.staging.consume_groups(target_ids)
+                if consumed_group_ids:
+                    self.sync_remote_staging(
+                        connection=spec.connection_id, probe_timeout_seconds=6.0
+                    )
+                    staging_consumed = True
 
         return {
             "job_id": updated["job_id"],
@@ -1349,7 +1352,11 @@ class VNextControlPlane:
             "evidence_paths": payload_updates["evidence_paths"],
             "program_result": payload_updates["program_result"],
             "validation_result": payload_updates["validation_result"],
-            **({"staging_consumed": True} if staging_consumed else {}),
+            **(
+                {"staging_consumed": True, "consumed_group_ids": consumed_group_ids}
+                if staging_consumed
+                else {}
+            ),
             **({"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}),
             **({"error": resp_dict["error"]} if resp_dict.get("error") else {}),
         }

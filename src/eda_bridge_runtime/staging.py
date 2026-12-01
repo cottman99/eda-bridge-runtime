@@ -9,7 +9,7 @@ import queue
 import tempfile
 import threading
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -409,6 +409,42 @@ class StagingStore:
             snapshot = copy.deepcopy(self._batch)
         self.events.publish("staging.updated", {"action": "consumed", "batch": snapshot})
         return snapshot
+
+    def consume_groups(self, group_ids: Iterable[str]) -> tuple[list[str], dict[str, Any]]:
+        """Atomically consume specific group IDs without disturbing unrelated EDA groups."""
+        want = {str(gid) for gid in group_ids if gid}
+        if not want:
+            return [], self.snapshot()
+        removed_ids: list[str] = []
+        with self._lock:
+            kept: list[dict[str, Any]] = []
+            for item in self._batch["groups"]:
+                gid = str(item.get("group_id") or "")
+                if gid in want:
+                    removed_ids.append(gid)
+                    if item.get("connection_id") and item.get("origin_group_id"):
+                        self._dismissed_origins.add(
+                            (str(item["connection_id"]), str(item["origin_group_id"]))
+                        )
+                else:
+                    kept.append(item)
+            if not removed_ids:
+                return [], copy.deepcopy(self._batch)
+            if not kept:
+                self._batch_seq += 1
+                self._group_seq = 0
+                self._batch = self._fresh_batch()
+            else:
+                self._batch["groups"] = kept
+                self._renumber_labels_locked()
+                self._batch["updated_at"] = utc_now()
+            self._save()
+            snapshot = copy.deepcopy(self._batch)
+        self.events.publish(
+            "staging.updated",
+            {"action": "consume_groups", "consumed_group_ids": removed_ids, "batch": snapshot},
+        )
+        return removed_ids, snapshot
 
     def merge_remote_batch(
         self,

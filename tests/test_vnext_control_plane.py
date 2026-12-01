@@ -687,7 +687,7 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
                     "name": "eda.inspect",
                     "arguments": {
                         "eda": "ads",
-                        "summary": "Inspect ADS and consume finished batch",
+                        "summary": "Inspect ADS and consume only ADS staged groups",
                         "code": "def run(api, context):\n    return {'ok': True}\n",
                         "consume_staging": True,
                     },
@@ -699,13 +699,41 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
         assert res_data["status"] == "passed"
         assert res_data["mode"] == "inspect"
         assert res_data["staging_consumed"] is True
-        assert control.staging.snapshot()["groups"] == []
+        # ADS group is gone locally & remotely, while AnsysEM group remains untouched and renumbered to #1
+        rem_groups = control.staging.snapshot()["groups"]
+        assert len(rem_groups) == 1
+        assert rem_groups[0]["eda"] == "ansysem"
+        assert rem_groups[0]["label"] == "#1"
         assert adapters["ads-display4"].remote_batch["groups"] == []
-        assert adapters["ansys-display4"].remote_batch["groups"] == []
+        assert len(adapters["ansys-display4"].remote_batch["groups"]) == 1
         assert any(
             "remote_G_ads" in (c.payload.get("dismissed_origin_ids") or [])
             for c in adapters["ads-display4"].context_calls
         )
+
+        # Now inspect AnsysEM with consume_staging=True -> clears the remaining group cleanly
+        ans_reply = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.inspect",
+                    "arguments": {
+                        "eda": "ansysem",
+                        "summary": "Inspect AEDT and consume remaining AnsysEM staged groups",
+                        "code": "def run(api, context):\n    return {'ok': True}\n",
+                        "consume_staging": True,
+                    },
+                },
+            }
+        )
+        assert ans_reply is not None
+        ans_data = ans_reply["result"]["structuredContent"]
+        assert ans_data["status"] == "passed"
+        assert ans_data["staging_consumed"] is True
+        assert control.staging.snapshot()["groups"] == []
+        assert adapters["ansys-display4"].remote_batch["groups"] == []
         assert any(
             "remote_G_ansys" in (c.payload.get("dismissed_origin_ids") or [])
             for c in adapters["ansys-display4"].context_calls
