@@ -279,6 +279,16 @@ class VNextHTTPServer:
                     return
 
                 try:
+                    if path == "/mcp":
+                        self._send_json(
+                            405,
+                            {
+                                "error": "method_not_allowed",
+                                "message": "Use POST /mcp for JSON-RPC requests.",
+                            },
+                            extra_headers={"Allow": "POST, DELETE, OPTIONS"},
+                        )
+                        return
                     if path in {"/ui", "/ui/"}:
                         from .web_ui import render_environment_ui
 

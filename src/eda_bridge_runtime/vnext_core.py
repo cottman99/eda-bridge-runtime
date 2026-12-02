@@ -864,13 +864,20 @@ class VNextControlPlane:
         *,
         respect_backoff: bool,
         probe_timeout_seconds: float | None,
+        include_manifest: bool = False,
     ) -> tuple[dict[str, Any], dict[tuple[str, str], str]]:
         short = normalize_eda_short(spec.eda) or spec.eda
         now = time.monotonic()
         with self._live_cache_lock:
             failures, retry_at = self._backoff.get(spec.connection_id, (0, 0.0))
             cached = self._live_cache.get(spec.connection_id)
-        if respect_backoff and failures > 0 and now < retry_at and cached is not None:
+        if (
+            not include_manifest
+            and respect_backoff
+            and failures > 0
+            and now < retry_at
+            and cached is not None
+        ):
             return dict(cached), {}
 
         view: dict[str, Any] = {
@@ -890,6 +897,8 @@ class VNextControlPlane:
             req_payload: dict[str, Any] = {"mutating": False}
             if dismissed_ids:
                 req_payload["dismissed_origin_ids"] = dismissed_ids
+            if include_manifest:
+                req_payload["include_manifest"] = True
             resp = self._request(
                 spec,
                 operation="vnext.context",
@@ -900,7 +909,26 @@ class VNextControlPlane:
             if resp.status == "passed":
                 data = _extract_data(resp.to_dict())
                 view["reachable"] = True
-                view["active_session"] = data.get("active_session")
+                active_session = data.get("active_session")
+                if (
+                    not include_manifest
+                    and isinstance(active_session, dict)
+                    and "design_manifest" not in active_session
+                    and isinstance(cached, dict)
+                    and isinstance(cached.get("active_session"), dict)
+                    and "design_manifest" in cached["active_session"]
+                ):
+                    prev_active = cached["active_session"]
+                    if (
+                        prev_active.get("display") == active_session.get("display")
+                        and prev_active.get("workspace") == active_session.get("workspace")
+                        and prev_active.get("project") == active_session.get("project")
+                    ):
+                        active_session = {
+                            **active_session,
+                            "design_manifest": prev_active["design_manifest"],
+                        }
+                view["active_session"] = active_session
                 if "live_sessions" in data:
                     view["live_sessions"] = data.get("live_sessions")
                 view["version"] = data.get("version") or spec.version
@@ -963,6 +991,7 @@ class VNextControlPlane:
         node: str | None = None,
         respect_backoff: bool = False,
         probe_timeout_seconds: float | None = 10.0,
+        include_manifest: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
         """Probe candidate connections in parallel, merge staging, and collect fingerprints."""
         candidates = self._candidate_connections(eda=eda, connection=connection, node=node)
@@ -973,6 +1002,7 @@ class VNextControlPlane:
                 candidates[0],
                 respect_backoff=respect_backoff,
                 probe_timeout_seconds=probe_timeout_seconds,
+                include_manifest=include_manifest,
             )
             return [view], fps
 
@@ -988,6 +1018,7 @@ class VNextControlPlane:
                     spec,
                     respect_backoff=respect_backoff,
                     probe_timeout_seconds=probe_timeout_seconds,
+                    include_manifest=include_manifest,
                 )
                 for spec in candidates
             ]
@@ -1007,7 +1038,11 @@ class VNextControlPlane:
         node: str | None = None,
     ) -> dict[str, Any]:
         connections, live_fingerprints = self.sync_remote_staging(
-            eda=eda, connection=connection, node=node
+            eda=eda,
+            connection=connection,
+            node=node,
+            probe_timeout_seconds=25.0,
+            include_manifest=True,
         )
         batch = self.staging.snapshot()
         drift_warnings = self.staging.check_drift(live_fingerprints, connection_id=connection)

@@ -67,6 +67,9 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     codex_install.add_argument("--approve-mutations", action="store_true")
+    codex_install.add_argument("--surface", choices=("legacy", "vnext"), default="legacy")
+    codex_install.add_argument("--url", dest="mcp_url")
+    codex_install.add_argument("--bearer-token-env-var")
     codex_install.add_argument("--keep-name", action="append", dest="keep_names")
     pi_profile = agent_profile_sub.add_parser("pi")
     pi_profile_sub = pi_profile.add_subparsers(dest="pi_profile_command", required=True)
@@ -290,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
             keep_names=set(args.keep_names) if args.keep_names else None,
             runtime_command=args.runtime_command,
             approve_mutations=args.approve_mutations,
+            surface=args.surface,
+            mcp_url=args.mcp_url,
+            bearer_token_env_var=args.bearer_token_env_var,
         )
         print(
             json.dumps(
@@ -297,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                     "status": "installed",
                     "agent": "codex",
                     "profile": args.profile_name,
+                    "surface": args.surface,
                     "path": str(output),
                     "enabled_skills": enabled,
                     "disabled_skills": disabled,

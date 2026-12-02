@@ -880,3 +880,45 @@ def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path)
     finally:
         control.close()
 
+
+def test_http_get_mcp_returns_405_and_context_gates_manifest(tmp_path: Path) -> None:
+    control, adapters, _ = _make_setup(tmp_path)
+    srv = VNextHTTPServer(control, port=0, sync_interval_seconds=60.0)
+    info = srv.start(write_state=False)
+    try:
+        # 1. Authorized GET /mcp returns 405 Method Not Allowed with Allow header (not 404).
+        req = urllib.request.Request(
+            f"{info['api_url']}/mcp",
+            method="GET",
+            headers={"Authorization": f"Bearer {info['token']}"},
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as err:
+            assert err.code == 405
+            allow = err.headers.get("Allow", "")
+            assert "POST" in allow
+            assert "DELETE" in allow
+        else:
+            raise AssertionError("GET /mcp must return HTTP 405 Method Not Allowed")
+
+        # 2. Unauthenticated GET /mcp must still return 401.
+        req_noauth = urllib.request.Request(f"{info['api_url']}/mcp", method="GET")
+        try:
+            urllib.request.urlopen(req_noauth, timeout=5)
+        except urllib.error.HTTPError as err:
+            assert err.code == 401
+        else:
+            raise AssertionError("Unauthenticated GET /mcp must return 401")
+
+        # 3. Background sync_remote_staging omits include_manifest; explicit context() sets it.
+        adapters["ads-display4"].context_calls.clear()
+        control.sync_remote_staging(eda="ads")
+        assert adapters["ads-display4"].context_calls[-1].payload.get("include_manifest") is None
+
+        control.context(eda="ads")
+        assert adapters["ads-display4"].context_calls[-1].payload.get("include_manifest") is True
+    finally:
+        srv.stop()
+        control.close()
+

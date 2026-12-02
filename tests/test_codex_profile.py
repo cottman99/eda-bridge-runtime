@@ -229,3 +229,69 @@ def test_cached_versions_follow_semantic_prerelease_order(tmp_path):
     assert f"path = {installer.json.dumps(str(alpha))}\nenabled = false" in profile
     assert f"path = {installer.json.dumps(str(beta))}\nenabled = false" in profile
     assert f"path = {installer.json.dumps(str(stable))}\nenabled = true" in profile
+
+
+def test_vnext_profile_supports_stdio_and_streamable_http(tmp_path, capsys):
+    write_skill(tmp_path / "skills", "ads", "ads-agent-bridge")
+    (tmp_path / "config.toml").write_text(
+        '[mcp_servers.docs]\ncommand = "docs"\n', encoding="utf-8"
+    )
+
+    assert (
+        cli.main(
+            [
+                "agent-profile",
+                "codex",
+                "install",
+                "--codex-home",
+                str(tmp_path),
+                "--profile-name",
+                "eda-vnext-stdio",
+                "--surface",
+                "vnext",
+                "--approve-mutations",
+            ]
+        )
+        == 0
+    )
+    stdio_res = json.loads(capsys.readouterr().out)
+    assert stdio_res["surface"] == "vnext"
+    stdio_prof = (tmp_path / "eda-vnext-stdio.config.toml").read_text(encoding="utf-8")
+    assert '"--surface", "vnext"' in stdio_prof
+    assert (
+        'enabled_tools = ["eda.context", "eda.docs", "eda.inspect", "eda.run", "eda.job"]'
+        in stdio_prof
+    )
+    assert '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"' in stdio_prof
+    assert '[mcp_servers."eda-bridge-runtime".tools."eda.job"]\napproval_mode = "approve"' in stdio_prof
+    assert "eda.submit" not in stdio_prof
+
+    assert (
+        cli.main(
+            [
+                "agent-profile",
+                "codex",
+                "install",
+                "--codex-home",
+                str(tmp_path),
+                "--profile-name",
+                "eda-vnext-http",
+                "--surface",
+                "vnext",
+                "--url",
+                "http://127.0.0.1:59712/mcp",
+                "--bearer-token-env-var",
+                "EDA_VNEXT_TOKEN",
+                "--approve-mutations",
+            ]
+        )
+        == 0
+    )
+    http_res = json.loads(capsys.readouterr().out)
+    assert http_res["surface"] == "vnext"
+    http_prof = (tmp_path / "eda-vnext-http.config.toml").read_text(encoding="utf-8")
+    assert 'url = "http://127.0.0.1:59712/mcp"' in http_prof
+    assert 'bearer_token_env_var = "EDA_VNEXT_TOKEN"' in http_prof
+    assert "command =" not in http_prof.split("[hooks.PreToolUse]")[0]
+    assert '[mcp_servers."docs"]\nenabled = false' in http_prof
+    assert '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"' in http_prof

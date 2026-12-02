@@ -31,6 +31,16 @@ def _collect_source_files(roots: Sequence[Path]) -> tuple[list[tuple[Path, Path]
     seen: set[str] = set()
     truncated = False
     for root in roots:
+        if root.is_file():
+            if root.suffix in {".py", ".pyi"}:
+                key = os.path.normcase(str(root))
+                if key not in seen:
+                    seen.add(key)
+                    if len(files) >= MAX_INDEX_FILES:
+                        truncated = True
+                        break
+                    files.append((root.parent, root))
+            continue
         if not root.is_dir():
             continue
         for path in sorted(root.rglob("*")):
@@ -368,7 +378,7 @@ def ensure_symbol_index(
     cache_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Pre-warm or verify the version-locked SQLite FTS5 symbol cache for given SDK roots."""
-    resolved_roots = [Path(v).resolve() for v in roots if Path(v).is_dir()]
+    resolved_roots = [Path(v).resolve() for v in roots if Path(v).is_dir() or Path(v).is_file()]
     if not resolved_roots:
         return {"status": "source_missing", "indexed": False, "file_count": 0}
     files, truncated = _collect_source_files(resolved_roots)
@@ -408,7 +418,7 @@ def describe_symbols(
 ) -> dict[str, Any]:
     if not query.strip() or not 1 <= limit <= 20:
         raise ValueError("A symbol query and a limit between 1 and 20 are required")
-    resolved_roots = [Path(v).resolve() for v in roots if Path(v).is_dir()]
+    resolved_roots = [Path(v).resolve() for v in roots if Path(v).is_dir() or Path(v).is_file()]
     if not resolved_roots:
         return {
             "status": "source_missing",
