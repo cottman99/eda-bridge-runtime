@@ -772,6 +772,7 @@ window.__ModuleLoader__.load({
       const [selAnsys, setSelAnsys] = useState([]);
       const [errState, setErrState] = useState(null);
       const [copied, setCopied] = useState(false);
+      const [copiedChipId, setCopiedChipId] = useState("");
 
       const dockRef = useRef(null);
 
@@ -1245,29 +1246,66 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        // Transient Bar 1: Live EDA Selection Queue (items added via Enter in ADS/AEDT auto-inject into next turn)
+        // Transient Bar 1: Live EDA Selection Queue (click a chip to copy [@eda:S1 ...] for inline mixing)
         hasGroups && React.createElement(
           "div",
           { className: "eda-strip", "data-eda-staging": "active" },
           React.createElement("span", { className: "eda-dot" }),
           React.createElement("span", { className: "eda-tag" }, `${String(batch.groups.length).padStart(2, "0")} EDA READY`),
-          ...batch.groups.map((g, idx) => React.createElement(
-            "span",
-            { key: g.group_id, className: "eda-chip", title: `${g.cellview} — ${g.note}` },
-            React.createElement("strong", null, g.label || `#${idx + 1}`),
-            React.createElement("span", { className: "eda-trunc" }, g.note || g.cellview),
-            React.createElement(
-              "button",
+          ...batch.groups.map((g, idx) => {
+            const refTag = g.ref_id || g.label || `S${idx + 1}`;
+            const handle = g.handle || `[@eda:${refTag} ${g.cellview || "design"}]`;
+            const isChipCopied = copiedChipId === g.group_id;
+            return React.createElement(
+              "span",
               {
-                type: "button",
-                className: "eda-chip-x",
-                onClick: () => void client.deleteGroup(g.group_id).then((r) => setBatch(r?.batch || r)).catch(() => {}),
-                "aria-label": `Delete ${g.label || idx + 1}`,
+                key: g.group_id,
+                className: "eda-chip",
+                style: { cursor: "pointer" },
+                title: `点击复制 ${handle}，粘贴到对话框任意位置混排引用\n${g.cellview}${g.note ? ` — ${g.note}` : ""}`,
+                onClick: () => {
+                  try { void navigator.clipboard.writeText(handle); } catch {}
+                  setCopiedChipId(g.group_id);
+                  setTimeout(() => setCopiedChipId((cur) => (cur === g.group_id ? "" : cur)), 1200);
+                },
               },
-              React.createElement(Svg, { d: ICONS.x, size: 11 }),
-            ),
-          )),
+              React.createElement("strong", null, isChipCopied ? `✓ ${refTag}` : refTag),
+              React.createElement("span", { className: "eda-trunc" }, g.note || g.cellview),
+              React.createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "eda-chip-x",
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    void client.deleteGroup(g.group_id).then((r) => setBatch(r?.batch || r)).catch(() => {});
+                  },
+                  "aria-label": `Delete ${refTag}`,
+                },
+                React.createElement(Svg, { d: ICONS.x, size: 11 }),
+              ),
+            );
+          }),
           React.createElement("span", { className: "eda-spacer" }),
+          React.createElement(
+            "button",
+            {
+              type: "button",
+              className: "eda-btn eda-btn-out",
+              onClick: () => {
+                const lines = batch.groups.map((g, i) => {
+                  const r = g.ref_id || g.label || `S${i + 1}`;
+                  const h = g.handle || `[@eda:${r} ${g.cellview || "design"}]`;
+                  return g.note ? `${h} ${g.note}` : h;
+                });
+                try { void navigator.clipboard.writeText(lines.join("\n")); } catch {}
+                setCopiedChipId("__all__");
+                setTimeout(() => setCopiedChipId((cur) => (cur === "__all__" ? "" : cur)), 1200);
+              },
+              title: "Copy all inline handles",
+            },
+            React.createElement("span", null, copiedChipId === "__all__" ? "Copied" : "Copy"),
+          ),
           React.createElement(
             "button",
             {

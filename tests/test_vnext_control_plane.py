@@ -922,3 +922,123 @@ def test_http_get_mcp_returns_405_and_context_gates_manifest(tmp_path: Path) -> 
         srv.stop()
         control.close()
 
+
+def test_immutable_selection_handles_ring_history_and_antihijack_clipboard(tmp_path: Path) -> None:
+    copied_clips: list[str] = []
+    control, adapters, _ = _make_setup(tmp_path)
+    control._clipboard_writer = lambda txt: (copied_clips.append(txt), True)[1]
+    try:
+        # 1. Remote already had a copy_stamp BEFORE Runtime started -> NEVER hijack clipboard on initial sync
+        adapters["ads-display4"].remote_batch = {
+            "state": "collecting",
+            "copy_intent": "single",
+            "copy_requested_at": "2026-12-01T00:00:00Z",
+            "copy_seq": 1,
+            "groups": [
+                {
+                    "group_id": "remote_old_1",
+                    "eda": "ads",
+                    "workspace": "/tmp/ws",
+                    "cellview": "my_lib:amp:layout",
+                    "selection": [{"id": "C1"}, {"id": "L1"}],
+                    "note": "Check input match",
+                }
+            ],
+        }
+        control.sync_remote_staging(eda="ads")
+        assert copied_clips == []
+        snap1 = control.staging.snapshot()
+        assert snap1["groups"][0]["ref_id"] == "S1"
+        assert snap1["groups"][0]["handle"] == "[@eda:S1 amp:layout/C1,L1]"
+
+        # 2. Remote quiet stage (copy_intent="none") adds S2 without touching clipboard
+        adapters["ads-display4"].remote_batch = {
+            **adapters["ads-display4"].remote_batch,
+            "copy_intent": "none",
+            "groups": [
+                *adapters["ads-display4"].remote_batch["groups"],
+                {
+                    "group_id": "remote_2",
+                    "eda": "ads",
+                    "workspace": "/tmp/ws",
+                    "cellview": "my_lib:amp:layout",
+                    "selection": [{"id": f"X{i}"} for i in range(6)],
+                    "note": "",
+                },
+            ],
+        }
+        control.sync_remote_staging(eda="ads")
+        assert copied_clips == []
+        snap2 = control.staging.snapshot()
+        assert snap2["groups"][1]["ref_id"] == "S2"
+        assert snap2["groups"][1]["handle"] == "[@eda:S2 amp:layout/6objs]"
+
+        # 3. Remote Enter (copy_intent="single") writes ONLY S3/S4 handle to clipboard
+        adapters["ansys-display4"].remote_batch = {
+            "state": "staging",
+            "copy_intent": "single",
+            "copy_requested_at": "2026-12-03T06:00:00Z",
+            "copy_seq": 2,
+            "groups": [
+                {
+                    "group_id": "aedt_1",
+                    "eda": "ansysem",
+                    "workspace": "/tmp/Via.aedt",
+                    "cellview": "Via:Nominal",
+                    "selection": [{"name": "via_1"}, {"name": "via_2"}],
+                    "note": "Move 50um apart",
+                }
+            ],
+        }
+        # First sync seeds baseline for ansys-display4 (anti-hijack), second triggers new stamp
+        control.sync_remote_staging(eda="ansysem")
+        assert copied_clips == []
+        adapters["ansys-display4"].remote_batch = {
+            **adapters["ansys-display4"].remote_batch,
+            "copy_intent": "single",
+            "copy_requested_at": "2026-12-03T06:00:05Z",
+            "copy_seq": 3,
+            "groups": [
+                *adapters["ansys-display4"].remote_batch["groups"],
+                {
+                    "group_id": "aedt_2",
+                    "eda": "ansysem",
+                    "workspace": "/tmp/Via.aedt",
+                    "cellview": "Via:Nominal",
+                    "selection": [{"name": "line_3"}],
+                    "note": "",
+                },
+            ],
+        }
+        control.sync_remote_staging(eda="ansysem")
+        assert len(copied_clips) == 1
+        assert copied_clips[-1] == "[@eda:S4 Via/line_3]"
+
+        # 4. Delete S1 -> S2 stays S2 (immutable!), and S1 remains resolvable from ring history!
+        control.staging.delete_group(snap1["groups"][0]["group_id"])
+        snap_after_del = control.staging.snapshot()
+        assert [g["ref_id"] for g in snap_after_del["groups"]] == ["S2", "S3", "S4"]
+
+        ctx = control.context(refs=["[@eda:S1 amp:layout/C1,L1]", "S4"])
+        resolved = {item["ref_id"]: item for item in ctx["resolved_refs"]}
+        assert resolved["S1"]["active"] is False
+        assert resolved["S1"]["note"] == "Check input match"
+        assert resolved["S4"]["active"] is True
+        assert resolved["S4"]["selection"][0]["name"] == "line_3"
+
+        # 5. Remote Ctrl+Enter (copy_intent="batch") writes full active batch + eda.context hint
+        adapters["ansys-display4"].remote_batch = {
+            **adapters["ansys-display4"].remote_batch,
+            "state": "dispatched",
+            "copy_intent": "batch",
+            "copy_requested_at": "2026-12-03T06:00:10Z",
+            "copy_seq": 4,
+        }
+        control.sync_remote_staging(eda="ansysem")
+        assert len(copied_clips) == 2
+        assert "[@eda:S2 amp:layout/6objs]" in copied_clips[-1]
+        assert "[@eda:S4 Via/line_3]" in copied_clips[-1]
+        assert "eda.context(refs=" in copied_clips[-1]
+    finally:
+        control.close()
+

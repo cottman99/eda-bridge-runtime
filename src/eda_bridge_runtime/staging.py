@@ -6,15 +6,19 @@ import copy
 import json
 import os
 import queue
+import re
 import tempfile
 import threading
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .protocol import utc_now
+
+MAX_REF_HISTORY = 50
+_REF_TOKEN_RE = re.compile(r"(?:\[@eda:|\b)(S\d+)\b", re.IGNORECASE)
 
 _EDA_ALIASES = {
     "ads": "ads",
@@ -51,6 +55,82 @@ def eda_vendor_name(value: str | None) -> str | None:
 
 def _default_label(index: int) -> str:
     return f"#{index + 1}"
+
+
+def normalize_ref_token(raw: str) -> str:
+    """Extract canonical uppercase selection ref ID (e.g. 'S1') from text or [@eda:S1 ...]."""
+    text = str(raw or "").strip()
+    m = _REF_TOKEN_RE.search(text)
+    if m:
+        return m.group(1).upper()
+    return text.upper()
+
+
+def _compact_cellview_for_handle(cellview: str, eda: str) -> str:
+    cv = str(cellview or "").strip()
+    if not cv:
+        return str(eda or "eda").strip() or "eda"
+    if cv.count(":") >= 2:
+        _lib, cell, view = cv.split(":", 2)
+        return f"{cell}:{view}" if cell or view else cv
+    if ":" in cv:
+        proj, _design = cv.split(":", 1)
+        return proj or cv
+    return cv
+
+
+def format_selection_handle(record: Mapping[str, Any], *, include_note: bool = False) -> str:
+    """Format an immutable, human-readable inline selection handle: [@eda:S1 Target/objs]."""
+    ref_id = str(record.get("ref_id") or record.get("label") or "S1").strip()
+    short_cv = _compact_cellview_for_handle(
+        str(record.get("cellview") or ""), str(record.get("eda") or "")
+    )
+    sel = record.get("selection") or []
+    sel_part = ""
+    if isinstance(sel, Sequence) and not isinstance(sel, (str, bytes)):
+        if len(sel) > 3:
+            sel_part = f"{len(sel)}objs"
+        elif len(sel) > 0:
+            names = [
+                str(
+                    s.get("name")
+                    or s.get("id")
+                    or s.get("inst_name")
+                    or s.get("path")
+                    or s.get("type")
+                    or ""
+                ).strip()
+                for s in sel
+                if isinstance(s, Mapping)
+            ]
+            sel_part = ",".join(n for n in names if n)
+    target = f"{short_cv}/{sel_part}" if sel_part else short_cv
+    if len(target) > 56:
+        target = target[:55] + "…"
+    handle = f"[@eda:{ref_id} {target}]"
+    if include_note:
+        note = str(record.get("note") or "").strip()
+        if note:
+            return f"{handle} {note}"
+    return handle
+
+
+def format_batch_handles(
+    groups: Sequence[Mapping[str, Any]], *, include_hint: bool = True
+) -> str:
+    """Format a multi-line clipboard block of immutable inline handles."""
+    if not groups:
+        return ""
+    lines = [format_selection_handle(g, include_note=True) for g in groups]
+    if include_hint:
+        refs = [str(g.get("ref_id") or g.get("label") or "").strip() for g in groups]
+        refs_csv = ", ".join(r for r in refs if r)
+        lines.append(
+            f"(Use eda.context(refs=[{refs_csv!r}]) to resolve exact paths, objects, and fingerprints.)"
+            if "," not in refs_csv and refs_csv
+            else f"(Use eda.context(refs={json.dumps([r for r in refs if r])}) to resolve exact paths, objects, and fingerprints.)"
+        )
+    return "\n".join(lines)
 
 
 def _batch_id(seq: int) -> str:
@@ -154,7 +234,11 @@ class StagingStore:
         self._lock = threading.RLock()
         self._batch_seq = 1
         self._group_seq = 0
+        self._ref_seq = 0
+        self._ref_history: list[dict[str, Any]] = []
         self._dismissed_origins: set[tuple[str, str]] = set()
+        self._initialized_connections: set[str] = set()
+        self._seen_copy_stamps: dict[str, str] = {}
         self._batch = self._fresh_batch()
         self._load()
 
@@ -181,12 +265,24 @@ class StagingStore:
             return
         self._batch_seq = max(1, int(data.get("batch_seq", 1)))
         self._group_seq = max(0, int(data.get("group_seq", 0)))
+        self._ref_seq = max(0, int(data.get("ref_seq", 0)))
         self._dismissed_origins = {
             (str(pair[0]), str(pair[1]))
             for pair in data.get("dismissed_origins", [])
             if isinstance(pair, list) and len(pair) == 2
         }
+        raw_hist = data.get("ref_history")
+        if isinstance(raw_hist, list):
+            self._ref_history = [
+                copy.deepcopy(item) for item in raw_hist if isinstance(item, dict)
+            ][-MAX_REF_HISTORY:]
         self._batch = copy.deepcopy(data["batch"])
+        for grp in self._batch.get("groups") or []:
+            if isinstance(grp, dict) and not grp.get("ref_id"):
+                self._ref_seq += 1
+                grp["ref_id"] = f"S{self._ref_seq}"
+                grp["handle"] = format_selection_handle(grp)
+                self._record_ref_history_locked(grp)
 
     def _save(self) -> None:
         if self.path is None:
@@ -196,6 +292,8 @@ class StagingStore:
             "schema_version": 1,
             "batch_seq": self._batch_seq,
             "group_seq": self._group_seq,
+            "ref_seq": self._ref_seq,
+            "ref_history": self._ref_history[-MAX_REF_HISTORY:],
             "dismissed_origins": sorted([list(p) for p in self._dismissed_origins])[-500:],
             "batch": self._batch,
         }
@@ -224,6 +322,67 @@ class StagingStore:
     def _renumber_labels_locked(self) -> None:
         for idx, item in enumerate(self._batch["groups"]):
             item["label"] = _default_label(idx)
+
+    def _record_ref_history_locked(self, record: Mapping[str, Any]) -> None:
+        ref_id = str(record.get("ref_id") or "").strip()
+        if not ref_id:
+            return
+        entry = copy.deepcopy(dict(record))
+        self._ref_history = [item for item in self._ref_history if item.get("ref_id") != ref_id]
+        self._ref_history.append(entry)
+        if len(self._ref_history) > MAX_REF_HISTORY:
+            self._ref_history = self._ref_history[-MAX_REF_HISTORY:]
+
+    def resolve_refs(self, refs: Iterable[str]) -> list[dict[str, Any]]:
+        """Resolve canonical selection handles (e.g. 'S1', '[@eda:S1 ...]') from queue or ring history."""
+        with self._lock:
+            active_by_ref = {
+                str(item.get("ref_id") or "").upper(): item
+                for item in self._batch.get("groups") or []
+                if item.get("ref_id")
+            }
+            history_by_ref = {
+                str(item.get("ref_id") or "").upper(): item
+                for item in self._ref_history
+                if item.get("ref_id")
+            }
+            out: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for raw in refs:
+                ref_id = normalize_ref_token(str(raw))
+                if not ref_id or ref_id in seen:
+                    continue
+                seen.add(ref_id)
+                if ref_id in active_by_ref:
+                    item = copy.deepcopy(active_by_ref[ref_id])
+                    item["active"] = True
+                    out.append(item)
+                elif ref_id in history_by_ref:
+                    item = copy.deepcopy(history_by_ref[ref_id])
+                    item["active"] = False
+                    out.append(item)
+            return out
+
+    def recent_refs(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return compact summaries of recent selection handles (newest first)."""
+        with self._lock:
+            active_refs = {
+                str(item.get("ref_id") or "").upper()
+                for item in self._batch.get("groups") or []
+                if item.get("ref_id")
+            }
+            items = list(reversed(self._ref_history[-max(1, min(int(limit), MAX_REF_HISTORY)) :]))
+            return [
+                {
+                    "ref_id": item.get("ref_id"),
+                    "handle": item.get("handle") or format_selection_handle(item),
+                    "eda": item.get("eda"),
+                    "cellview": item.get("cellview"),
+                    "note": item.get("note") or "",
+                    "active": str(item.get("ref_id") or "").upper() in active_refs,
+                }
+                for item in items
+            ]
 
     def _upsert_group_locked(self, data: Mapping[str, Any]) -> dict[str, Any]:
         eda = normalize_eda_short(str(data.get("eda") or "ads"))
@@ -263,18 +422,25 @@ class StagingStore:
         if existing_index is not None:
             prior = groups[existing_index]
             group_id = prior["group_id"]
+            ref_id = str(prior.get("ref_id") or "").strip()
+            if not ref_id:
+                self._ref_seq += 1
+                ref_id = f"S{self._ref_seq}"
             label = str(
                 data.get("label") or prior.get("label") or _default_label(existing_index)
             )
             created_at = prior.get("created_at") or now
         else:
             self._group_seq += 1
+            self._ref_seq += 1
             group_id = requested_id or f"G{self._group_seq}"
+            ref_id = f"S{self._ref_seq}"
             label = str(data.get("label") or _default_label(len(groups)))
             created_at = now
 
         record: dict[str, Any] = {
             "group_id": group_id,
+            "ref_id": ref_id,
             "label": label,
             "eda": eda,
             "connection_id": connection_id,
@@ -287,6 +453,7 @@ class StagingStore:
             "created_at": created_at,
             "updated_at": now,
         }
+        record["handle"] = format_selection_handle(record)
         if origin_group_id:
             record["origin_group_id"] = origin_group_id
         if data.get("origin_updated_at"):
@@ -300,6 +467,7 @@ class StagingStore:
             groups.append(record)
 
         self._renumber_labels_locked()
+        self._record_ref_history_locked(record)
         if data.get("global_note") is not None:
             self._batch["global_note"] = str(data.get("global_note") or "").strip()
         if self._batch["state"] == "dispatched":
@@ -312,8 +480,16 @@ class StagingStore:
     def upsert_group(self, data: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(data, Mapping):
             raise ValueError("group payload must be an object")
+        copy_intent = str(data.get("copy_intent") or "").strip().lower()
+        clipboard_text: str | None = None
         with self._lock:
             record = self._upsert_group_locked(data)
+            if copy_intent == "single":
+                clipboard_text = format_selection_handle(
+                    record, include_note=bool(record.get("note"))
+                )
+            elif copy_intent == "batch" and self._batch["groups"]:
+                clipboard_text = format_batch_handles(self._batch["groups"], include_hint=True)
             self._save()
             snapshot = copy.deepcopy(self._batch)
 
@@ -321,7 +497,11 @@ class StagingStore:
             "staging.updated",
             {"action": "upsert_group", "group_id": record["group_id"], "batch": snapshot},
         )
-        return {"group": copy.deepcopy(record), "batch": snapshot}
+        out: dict[str, Any] = {"group": copy.deepcopy(record), "batch": snapshot}
+        if clipboard_text:
+            out["clipboard_text"] = clipboard_text
+            out["copy_intent"] = copy_intent
+        return out
 
     def set_global_note(self, note: str) -> dict[str, Any]:
         with self._lock:
@@ -460,14 +640,19 @@ class StagingStore:
 
         changed = False
         dispatched = False
+        clipboard_text: str | None = None
+        copy_intent_out: str | None = None
         snapshot: dict[str, Any]
         with self._lock:
+            first_sync = connection_id not in self._initialized_connections
+            self._initialized_connections.add(connection_id)
             existing_by_origin = {
                 item.get("origin_group_id"): item
                 for item in self._batch["groups"]
                 if item.get("connection_id") == connection_id and item.get("origin_group_id")
             }
             seen_remote_origins: set[str] = set()
+            last_touched_group: dict[str, Any] | None = None
             for raw in remote_groups:
                 if not isinstance(raw, Mapping):
                     continue
@@ -502,9 +687,11 @@ class StagingStore:
                 }
                 payload.pop("group_id", None)
                 payload.pop("label", None)
+                payload.pop("ref_id", None)
+                payload.pop("handle", None)
                 if prior is not None:
                     payload["group_id"] = prior["group_id"]
-                self._upsert_group_locked(payload)
+                last_touched_group = self._upsert_group_locked(payload)
                 changed = True
 
             # Bidirectional delete: remove local items whose remote origin was deleted/cleared
@@ -546,6 +733,30 @@ class StagingStore:
                 self._batch["updated_at"] = now
                 dispatched = True
 
+            # Explicit copy-intent tracking (never hijacks host clipboard on startup)
+            copy_stamp = str(
+                remote_batch.get("copy_requested_at") or remote_batch.get("copy_seq") or ""
+            ).strip()
+            copy_intent = str(remote_batch.get("copy_intent") or "").strip().lower()
+            if first_sync:
+                if copy_stamp:
+                    self._seen_copy_stamps[connection_id] = copy_stamp
+            elif copy_stamp and copy_stamp != self._seen_copy_stamps.get(connection_id):
+                self._seen_copy_stamps[connection_id] = copy_stamp
+                if copy_intent == "single":
+                    conn_groups = [
+                        g for g in self._batch["groups"] if g.get("connection_id") == connection_id
+                    ]
+                    target_grp = last_touched_group or (conn_groups[-1] if conn_groups else None)
+                    if target_grp is not None:
+                        clipboard_text = format_selection_handle(
+                            target_grp, include_note=bool(target_grp.get("note"))
+                        )
+                        copy_intent_out = "single"
+                elif copy_intent == "batch" and self._batch["groups"]:
+                    clipboard_text = format_batch_handles(self._batch["groups"], include_hint=True)
+                    copy_intent_out = "batch"
+
             if changed or dispatched or dismissed_changed:
                 self._renumber_labels_locked()
                 self._save()
@@ -555,7 +766,11 @@ class StagingStore:
             self.events.publish("staging.dispatched", {"batch": snapshot})
         elif changed:
             self.events.publish("staging.updated", {"action": "sync_remote", "batch": snapshot})
-        return {"changed": changed, "dispatched": dispatched, "batch": snapshot}
+        out: dict[str, Any] = {"changed": changed, "dispatched": dispatched, "batch": snapshot}
+        if clipboard_text:
+            out["clipboard_text"] = clipboard_text
+            out["copy_intent"] = copy_intent_out
+        return out
 
     def check_drift(
         self,

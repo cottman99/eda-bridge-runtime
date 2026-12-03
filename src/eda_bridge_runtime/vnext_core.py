@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -45,7 +45,11 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
         "title": "Inspect Active EDA Context & Staged Annotations",
         "description": (
             "Discover all configured nodes, installed EDA versions, active local/SSH sessions, "
-            "current soft/locked focus, multi-group Staged Batch, and cellview fingerprint drift."
+            "design manifests, current soft/locked focus, Staged Batch, recent selection refs "
+            "(S1..Sn), and cellview fingerprint drift. IMPORTANT: Whenever the user's message "
+            "contains inline handles like [@eda:S1 ...] or selection refs like S1, S3, call "
+            "eda.context(refs=['S1', ...]) FIRST to resolve exact workspace, cellview, objects, "
+            "bbox, notes, and fingerprints — never guess."
         ),
         "inputSchema": _obj_schema(
             {
@@ -61,6 +65,15 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                 "connection": {
                     "type": "string",
                     "description": "Optional registered connection_id (e.g. eda-server-ads).",
+                },
+                "refs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 32,
+                    "description": (
+                        "Optional selection reference IDs (e.g. ['S1', 'S3'] or '[@eda:S1 ...]') "
+                        "to resolve active or historical selections from ring history."
+                    ),
                 },
             }
         ),
@@ -537,6 +550,7 @@ class VNextControlPlane:
         event_bus: EventBus | None = None,
         transport_factory: Callable[[ConnectionSpec], Transport] | None = None,
         state_dir: str | Path | None = None,
+        clipboard_writer: Callable[[str], bool] | None = None,
     ) -> None:
         base_dir = Path(state_dir) if state_dir is not None else runtime_home()
         self.registry = registry or ConnectionRegistry()
@@ -548,6 +562,7 @@ class VNextControlPlane:
         self.jobs = jobs or VNextJobStore(base_dir / "vnext-jobs.sqlite3")
         self.memory = memory or VerifiedMemoryStore(base_dir / "verified-memory.sqlite3")
         self._transport_factory = transport_factory
+        self._clipboard_writer = clipboard_writer
         self._transports: dict[str, Transport] = {}
         self._transport_lock = threading.RLock()
         self._live_cache: dict[str, dict[str, Any]] = {}
@@ -962,11 +977,25 @@ class VNextControlPlane:
                         filtered_batch = {**dict(remote_batch), "groups": owned_groups}
                     else:
                         filtered_batch = remote_batch
-                    self.staging.merge_remote_batch(
+                    merge_res = self.staging.merge_remote_batch(
                         connection_id=spec.connection_id,
                         eda=short,
                         remote_batch=filtered_batch,
                     )
+                    clip_text = merge_res.get("clipboard_text")
+                    if clip_text and self._clipboard_writer is not None:
+                        copied = False
+                        with contextlib.suppress(Exception):
+                            copied = bool(self._clipboard_writer(str(clip_text)))
+                        if copied:
+                            self.events.publish(
+                                "staging.copied",
+                                {
+                                    "connection_id": spec.connection_id,
+                                    "copy_intent": merge_res.get("copy_intent"),
+                                    "text": clip_text,
+                                },
+                            )
             else:
                 view["error"] = (resp.error or {}).get("message") or resp.status
         except Exception as exc:
@@ -1036,6 +1065,7 @@ class VNextControlPlane:
         eda: str | None = None,
         connection: str | None = None,
         node: str | None = None,
+        refs: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         connections, live_fingerprints = self.sync_remote_staging(
             eda=eda,
@@ -1047,14 +1077,18 @@ class VNextControlPlane:
         batch = self.staging.snapshot()
         drift_warnings = self.staging.check_drift(live_fingerprints, connection_id=connection)
         topo = self.topology(refresh=False)
-        return {
+        out: dict[str, Any] = {
             "status": "ok",
             "focus": topo["focus"],
             "nodes": topo["nodes"],
             "connections": connections,
             "staged_batch": batch,
+            "recent_refs": self.staging.recent_refs(limit=20),
             "drift_warnings": drift_warnings,
         }
+        if refs:
+            out["resolved_refs"] = self.staging.resolve_refs(refs)
+        return out
 
     # ── Primitive 2: eda.docs ─────────────────────────────────────────────────
 
@@ -1990,7 +2024,9 @@ class VNextMCPHandler:
                     },
                     "serverInfo": VNEXT_SERVER_INFO,
                     "instructions": (
-                        "Use eda.context to inspect active sessions and staged annotations, "
+                        "Use eda.context to inspect active sessions and staged annotations "
+                        "(pass refs=['S1', ...] whenever the user references [@eda:S1 ...] or S1..Sn "
+                        "to resolve exact workspace/objects/notes from active or ring history), "
                         "eda.docs to verify version-locked APIs, eda.inspect for read-only "
                         "queries across live sessions (with consume_staging=true on the final call), "
                         "eda.run for live_patch or copy_solve, and eda.job to track, accept, or rollback."
@@ -2037,6 +2073,7 @@ class VNextMCPHandler:
                     eda=arguments.get("eda"),
                     connection=arguments.get("connection"),
                     node=arguments.get("node"),
+                    refs=arguments.get("refs"),
                 )
             elif name == "eda.docs":
                 value = self.control.docs(

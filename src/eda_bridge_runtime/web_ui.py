@@ -596,7 +596,8 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
       }} else {{
         bd.innerHTML = groups.map((g, idx) => {{
           const sel = (g.selection || []).map(s => s.id || s.name || s.type || "").filter(Boolean).slice(0, 5).join(", ") || "active design";
-          const lbl = g.label || ("#" + (idx + 1));
+          const lbl = g.ref_id || g.label || ("S" + (idx + 1));
+          const handle = g.handle || ("[@eda:" + lbl + " " + (g.cellview || "design") + "]");
           return `
             <div class="f-row state-active">
               <div class="f-main">
@@ -608,6 +609,7 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
                 ${{g.note ? `<div class="f-note">${{esc(g.note)}}</div>` : ""}}
               </div>
               <div class="f-ctrl">
+                <button class="btn sm subtle" data-qcopy="${{esc(handle + (g.note ? " " + g.note : ""))}}">COPY</button>
                 <span class="kv-code cyan">READY</span>
                 <button class="btn sm danger" data-qdel="${{esc(g.group_id)}}">×</button>
               </div>
@@ -622,10 +624,23 @@ def render_environment_ui(*, api_url: str, token: str) -> str:
           await loadAll(false);
         }};
       }});
+      bd.querySelectorAll("[data-qcopy]").forEach(btn => {{
+        btn.onclick = async () => {{
+          await navigator.clipboard.writeText(btn.dataset.qcopy);
+          btn.textContent = "COPIED";
+          setTimeout(() => {{ btn.textContent = "COPY"; }}, 1000);
+        }};
+      }});
       const btnCopy = document.getElementById("btn-q-copy");
       if (btnCopy) btnCopy.onclick = async () => {{
-        const lines = groups.map((g, i) => `- ${{g.label || ("#" + (i + 1))}} (${{g.cellview}}): ${{g.note || ""}}`).join("\\n");
-        await navigator.clipboard.writeText(lines);
+        const refs = groups.map((g, i) => g.ref_id || ("S" + (i + 1)));
+        const lines = groups.map((g, i) => {{
+          const r = g.ref_id || g.label || ("S" + (i + 1));
+          const h = g.handle || ("[@eda:" + r + " " + (g.cellview || "design") + "]");
+          return g.note ? (h + " " + g.note) : h;
+        }});
+        lines.push("(Use eda.context(refs=" + JSON.stringify(refs) + ") to resolve exact paths and objects.)");
+        await navigator.clipboard.writeText(lines.join("\\n"));
         btnCopy.textContent = "COPIED";
       }};
       return;

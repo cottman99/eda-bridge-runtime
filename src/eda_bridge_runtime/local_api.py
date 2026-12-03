@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ._version import __version__
+from .clipboard import write_local_clipboard
 from .connections import ConnectionRegistry, runtime_home
 from .protocol import new_id, utc_now
 from .provisioner import (
@@ -60,10 +61,13 @@ class VNextHTTPServer:
         token: str | None = None,
         state_path: str | Path | None = None,
         sync_interval_seconds: float = 0.0,
+        auto_clipboard: bool = False,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("vNext local API must bind strictly to 127.0.0.1")
         self.control = control
+        if auto_clipboard and self.control._clipboard_writer is None:
+            self.control._clipboard_writer = write_local_clipboard
         self.mcp = VNextMCPHandler(control)
         self.host = host
         self.token = token or os.environ.get("EDA_VNEXT_TOKEN") or secrets.token_hex(24)
@@ -348,8 +352,17 @@ class VNextHTTPServer:
                         eda = (query.get("eda") or [None])[0]
                         conn = (query.get("connection") or [None])[0]
                         node = (query.get("node") or [None])[0]
+                        raw_refs = (query.get("refs") or [None])[0]
+                        refs = (
+                            [r.strip() for r in raw_refs.split(",") if r.strip()]
+                            if raw_refs
+                            else None
+                        )
                         self._send_json(
-                            200, outer.control.context(eda=eda, connection=conn, node=node)
+                            200,
+                            outer.control.context(
+                                eda=eda, connection=conn, node=node, refs=refs
+                            ),
                         )
                         return
                     if path == "/v1/staging":
@@ -515,6 +528,10 @@ class VNextHTTPServer:
                         return
                     if path == "/v1/staging/groups":
                         result = outer.control.staging.upsert_group(body)
+                        clip_text = result.get("clipboard_text")
+                        if clip_text and outer.control._clipboard_writer is not None:
+                            with contextlib.suppress(Exception):
+                                outer.control._clipboard_writer(str(clip_text))
                         self._send_json(200, result)
                         return
                     if path == "/v1/staging/dispatch":
@@ -774,14 +791,19 @@ def run_vnext_server(
     registry: ConnectionRegistry | None = None,
     port: int = DEFAULT_PORT,
     token: str | None = None,
-    sync_interval_seconds: float = 1.5,
+    sync_interval_seconds: float = 0.4,
+    auto_clipboard: bool = True,
 ) -> None:
-    control = VNextControlPlane(registry=registry)
+    control = VNextControlPlane(
+        registry=registry,
+        clipboard_writer=write_local_clipboard if auto_clipboard else None,
+    )
     server = VNextHTTPServer(
         control,
         port=port,
         token=token,
         sync_interval_seconds=sync_interval_seconds,
+        auto_clipboard=auto_clipboard,
     )
     try:
         server.serve_forever()

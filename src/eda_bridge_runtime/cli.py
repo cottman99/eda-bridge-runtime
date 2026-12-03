@@ -132,7 +132,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--registry", type=Path)
     serve.add_argument("--port", type=int, default=18765)
     serve.add_argument("--token")
-    serve.add_argument("--sync-interval", type=float, default=1.5)
+    serve.add_argument("--sync-interval", type=float, default=0.4)
     ui_cmd = sub.add_parser(
         "ui",
         help="Open the built-in local EDA Environment Center web UI.",
@@ -395,6 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         import urllib.request
         import webbrowser
 
+        from .clipboard import write_local_clipboard
         from .local_api import VNextHTTPServer, default_server_state_path
         from .vnext_core import VNextControlPlane
 
@@ -417,8 +418,8 @@ def main(argv: list[str] | None = None) -> int:
             if not args.no_open:
                 webbrowser.open(url)
             return 0
-        control = VNextControlPlane(registry=ConnectionRegistry(args.registry))
-        server = VNextHTTPServer(control, port=args.port, sync_interval_seconds=1.5)
+        control = VNextControlPlane(registry=ConnectionRegistry(args.registry), clipboard_writer=write_local_clipboard)
+        server = VNextHTTPServer(control, port=args.port, sync_interval_seconds=0.4, auto_clipboard=True)
         try:
             info = server.start(write_state=True)
             url = f"{info['api_url']}/ui?token={info['token']}"

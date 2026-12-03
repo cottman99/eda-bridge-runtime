@@ -250,11 +250,13 @@ export function formatTurnContext(batch, jobs, topology, focus) {
     lines.push(`[EDA Staged Batch ${batch.batch_id} | state=${batch.state}]`);
     for (const g of batch.groups) {
       const ids = (g.selection || []).slice(0, 6).map((s) => s.id || s.name || s.type).join(",");
-      lines.push(`- ${g.label} (${g.eda} ${g.cellview}): [${ids || "cellview"}] ${g.note}`);
+      const refTag = g.ref_id || g.label;
+      const handleDesc = g.handle ? ` ${g.handle}` : "";
+      lines.push(`- ${refTag}${handleDesc} (${g.eda} ${g.cellview}): [${ids || "cellview"}] ${g.note}`);
     }
     if (batch.global_note) lines.push(`- Global note: ${batch.global_note}`);
     lines.push(
-      "Workflow: Staged items are ready immediately (no dispatch step needed). Use eda_inspect for read-only extraction across all open ADS cellviews (context['designs'], no window switch) and live AEDT sessions (api.modeler.geometries[name].obounding_box, no copy_solve needed). Pass consume_staging=true on each EDA's eda_inspect call (consumes only that EDA's groups on success, safe in parallel; skip unnecessary eda_docs calls when api/context hints suffice).",
+      "Workflow: Staged items (and any [@eda:S1 ...] inline handles via eda_context(refs=[...])) are ready immediately. Use eda_inspect for read-only extraction across all open ADS cellviews (context['designs'], no window switch) and live AEDT sessions (api.modeler.geometries[name].obounding_box, no copy_solve needed). Pass consume_staging=true on each EDA's eda_inspect call (consumes only that EDA's groups on success, safe in parallel; skip unnecessary eda_docs calls when api/context hints suffice).",
     );
   }
   const active = (jobs || []).filter(
