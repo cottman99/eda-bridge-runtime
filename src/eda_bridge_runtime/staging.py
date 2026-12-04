@@ -87,7 +87,7 @@ def format_selection_handle(record: Mapping[str, Any], *, include_note: bool = F
     )
     sel = record.get("selection") or []
     sel_part = ""
-    if isinstance(sel, Sequence) and not isinstance(sel, (str, bytes)):
+    if isinstance(sel, Sequence) and not isinstance(sel, str | bytes):
         if len(sel) > 3:
             sel_part = f"{len(sel)}objs"
         elif len(sel) > 0:
@@ -115,9 +115,7 @@ def format_selection_handle(record: Mapping[str, Any], *, include_note: bool = F
     return handle
 
 
-def format_batch_handles(
-    groups: Sequence[Mapping[str, Any]], *, include_hint: bool = True
-) -> str:
+def format_batch_handles(groups: Sequence[Mapping[str, Any]], *, include_hint: bool = True) -> str:
     """Format a multi-line clipboard block of immutable inline handles."""
     if not groups:
         return ""
@@ -126,9 +124,11 @@ def format_batch_handles(
         refs = [str(g.get("ref_id") or g.get("label") or "").strip() for g in groups]
         refs_csv = ", ".join(r for r in refs if r)
         lines.append(
-            f"(Use eda.context(refs=[{refs_csv!r}]) to resolve exact paths, objects, and fingerprints.)"
+            f"(Use eda.context(refs=[{refs_csv!r}]) to resolve "
+            "exact paths, objects, and fingerprints.)"
             if "," not in refs_csv and refs_csv
-            else f"(Use eda.context(refs={json.dumps([r for r in refs if r])}) to resolve exact paths, objects, and fingerprints.)"
+            else f"(Use eda.context(refs={json.dumps([r for r in refs if r])}) "
+            "to resolve exact paths, objects, and fingerprints.)"
         )
     return "\n".join(lines)
 
@@ -212,9 +212,9 @@ def _normalize_bbox(raw: Any) -> list[float] | None:
     if raw is None:
         return None
     if (
-        not isinstance(raw, (list, tuple))
+        not isinstance(raw, list | tuple)
         or len(raw) != 4
-        or any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in raw)
+        or any(not isinstance(v, int | float) or isinstance(v, bool) for v in raw)
     ):
         raise ValueError("bbox_uu must be a 4-number array [x1, y1, x2, y2]")
     return [float(v) for v in raw]
@@ -337,9 +337,7 @@ class StagingStore:
         with self._lock:
             self._reload_if_changed_locked()
             return sorted(
-                origin_id
-                for cid, origin_id in self._dismissed_origins
-                if cid == connection_id
+                origin_id for cid, origin_id in self._dismissed_origins if cid == connection_id
             )
 
     def _renumber_labels_locked(self) -> None:
@@ -357,7 +355,7 @@ class StagingStore:
             self._ref_history = self._ref_history[-MAX_REF_HISTORY:]
 
     def resolve_refs(self, refs: Iterable[str]) -> list[dict[str, Any]]:
-        """Resolve canonical selection handles (e.g. 'S1', '[@eda:S1 ...]') from queue or ring history."""
+        """Resolve selection handles (e.g. 'S1', '[@eda:S1 ...]') from queue or ring history."""
         with self._lock:
             self._reload_if_changed_locked()
             active_by_ref = {
@@ -451,9 +449,7 @@ class StagingStore:
             if not ref_id:
                 self._ref_seq += 1
                 ref_id = f"S{self._ref_seq}"
-            label = str(
-                data.get("label") or prior.get("label") or _default_label(existing_index)
-            )
+            label = str(data.get("label") or prior.get("label") or _default_label(existing_index))
             created_at = prior.get("created_at") or now
         else:
             self._group_seq += 1

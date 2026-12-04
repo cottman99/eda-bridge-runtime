@@ -418,8 +418,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.no_open:
                 webbrowser.open(url)
             return 0
-        control = VNextControlPlane(registry=ConnectionRegistry(args.registry), clipboard_writer=write_local_clipboard)
-        server = VNextHTTPServer(control, port=args.port, sync_interval_seconds=0.4, auto_clipboard=True)
+        control = VNextControlPlane(
+            registry=ConnectionRegistry(args.registry), clipboard_writer=write_local_clipboard
+        )
+        server = VNextHTTPServer(
+            control, port=args.port, sync_interval_seconds=0.4, auto_clipboard=True
+        )
         try:
             info = server.start(write_state=True)
             url = f"{info['api_url']}/ui?token={info['token']}"

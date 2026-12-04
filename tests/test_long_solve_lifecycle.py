@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -142,14 +141,20 @@ def test_native_program_preserves_optional_stall_timeout() -> None:
             "promotion": "none",
         },
         "validation": {"program": None, "required_artifacts": []},
-        "limits": {"timeout_seconds": 3600, "max_output_bytes": 1048576, "stall_timeout_seconds": 900},
+        "limits": {
+            "timeout_seconds": 3600,
+            "max_output_bytes": 1048576,
+            "stall_timeout_seconds": 900,
+        },
     }
     norm = validate_native_program(base)
     assert norm["limits"]["timeout_seconds"] == 3600
     assert norm["limits"]["stall_timeout_seconds"] == 900
 
 
-def test_runtime_lease_heartbeat_renew_keeps_active_lease_fresh(tmp_path: Path, monkeypatch) -> None:
+def test_runtime_lease_heartbeat_renew_keeps_active_lease_fresh(
+    tmp_path: Path, monkeypatch
+) -> None:
     ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
     rt = Runtime(ledger)
     rt.resource_path = tmp_path / "resources.sqlite3"
@@ -164,7 +169,8 @@ def test_runtime_lease_heartbeat_renew_keeps_active_lease_fresh(tmp_path: Path, 
         return orig_renew(lease, ttl_seconds=ttl_seconds)
 
     monkeypatch.setattr(rt.resources, "renew", _spy_renew)
-    # Speed up Wait inside Runtime._renew_loop via LeaseStore + short sleep verification on slow adapter
+
+    # Speed up Wait inside Runtime._renew_loop via LeaseStore + short sleep on slow adapter
     class _SlowAdapter(Adapter):
         name = "slow"
         version = "1.0"
@@ -173,7 +179,7 @@ def test_runtime_lease_heartbeat_renew_keeps_active_lease_fresh(tmp_path: Path, 
             return {}
 
         def execute(self, request: RequestEnvelope, context: AdapterContext) -> AdapterResult:
-            # Manually trigger one renew via store to ensure assert_current remains valid + release clean
+            # Manually trigger one renew via store to ensure assert_current remains valid
             assert context.admission and context.admission["leases"]
             rt.resources.renew(Lease(**context.admission["leases"][0]), ttl_seconds=90)
             context.assert_current()
@@ -196,7 +202,11 @@ def test_runtime_lease_heartbeat_renew_keeps_active_lease_fresh(tmp_path: Path, 
 def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path) -> None:
     poll_states = iter(
         [
-            {"state": "running", "progress": {"phase": "solving", "detail": "Adaptive Pass 2"}, "elapsed_seconds": 12.0},
+            {
+                "state": "running",
+                "progress": {"phase": "solving", "detail": "Adaptive Pass 2"},
+                "elapsed_seconds": 12.0,
+            },
             {
                 "state": "passed",
                 "progress": {"phase": "postprocess", "detail": "Done"},
@@ -289,11 +299,15 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
 
         # Background tick 1 -> running + progress event
         ctrl.sync_active_jobs()
-        st1 = ctrl.job(job_id=res["job_id"], action="accept") if False else ctrl.jobs.get(res["job_id"])
+        st1 = (
+            ctrl.job(job_id=res["job_id"], action="accept")
+            if False
+            else ctrl.jobs.get(res["job_id"])
+        )
         assert st1["state"] == "running"
         assert st1["payload"]["progress"]["detail"] == "Adaptive Pass 2"
 
-        # Background tick 2 -> terminal passed + job.completed SSE event (including output_workspace/artifact_root)
+        # Background tick 2 -> terminal passed + job.completed SSE event
         ctrl.sync_active_jobs()
         st2 = ctrl.jobs.get(res["job_id"])
         assert st2["state"] == "passed"
@@ -320,7 +334,9 @@ def test_vnext_submit_and_detach_and_background_job_completed_sse(tmp_path: Path
         ctrl.close()
 
 
-def test_systemd_scope_helpers_cpu_activity_and_artifact_propagation(tmp_path: Path, monkeypatch) -> None:
+def test_systemd_scope_helpers_cpu_activity_and_artifact_propagation(
+    tmp_path: Path, monkeypatch
+) -> None:
     from eda_bridge_runtime import process_execution as pe
 
     # 1. cgroup cpu.stat parser and scope command builder
@@ -331,7 +347,14 @@ def test_systemd_scope_helpers_cpu_activity_and_artifact_propagation(tmp_path: P
     monkeypatch.setenv("EDA_BRIDGE_JOB_MEMORY_MAX", "16G")
     monkeypatch.setenv("EDA_BRIDGE_JOB_CPU_QUOTA", "400%")
     cmd = pe._build_scope_command(["python", "-c", "pass"], "eda-bridge-test.scope")
-    assert cmd[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=eda-bridge-test.scope"]
+    assert cmd[:6] == [
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--unit=eda-bridge-test.scope",
+    ]
     assert "MemoryMax=16G" in cmd
     assert "CPUQuota=400%" in cmd
     assert cmd[-3:] == ["python", "-c", "pass"]
@@ -370,7 +393,12 @@ def test_systemd_scope_helpers_cpu_activity_and_artifact_propagation(tmp_path: P
         )
     )
     bus = EventBus()
-    ctrl = VNextControlPlane(reg, state_dir=tmp_path / "st", event_bus=bus, transport_factory=lambda _s: _ArtifactTransport())
+    ctrl = VNextControlPlane(
+        reg,
+        state_dir=tmp_path / "st",
+        event_bus=bus,
+        transport_factory=lambda _s: _ArtifactTransport(),
+    )
     try:
         j = ctrl.jobs.create(
             idempotency_key="art-prop-1",

@@ -176,9 +176,7 @@ class VerifiedMemoryStore:
         scored.sort(key=lambda pair: pair[0])
         return [item for _, item in scored[:limit]]
 
-    def list_recent(
-        self, *, eda: str | None = None, limit: int = 20
-    ) -> list[dict[str, Any]]:
+    def list_recent(self, *, eda: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         clean_eda = str(eda or "").strip().lower() or None
         with self._lock:
             if clean_eda:
@@ -195,9 +193,7 @@ class VerifiedMemoryStore:
 
     def delete(self, memory_id: str) -> bool:
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM memories WHERE memory_id = ?", (memory_id,)
-            )
+            cur = self._conn.execute("DELETE FROM memories WHERE memory_id = ?", (memory_id,))
             if cur.rowcount > 0:
                 self._rebuild_fts()
                 self._conn.commit()

@@ -258,6 +258,7 @@ def test_vnext_stdio_mcp_subprocess_roundtrip(tmp_path: Path) -> None:
     )
     assert proc.stdin is not None and proc.stdout is not None
     try:
+
         def rpc(req_id: int, method: str, params: dict) -> dict:
             proc.stdin.write(
                 json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})

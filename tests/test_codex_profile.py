@@ -262,8 +262,14 @@ def test_vnext_profile_supports_stdio_and_streamable_http(tmp_path, capsys):
         'enabled_tools = ["eda.context", "eda.docs", "eda.inspect", "eda.run", "eda.job"]'
         in stdio_prof
     )
-    assert '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"' in stdio_prof
-    assert '[mcp_servers."eda-bridge-runtime".tools."eda.job"]\napproval_mode = "approve"' in stdio_prof
+    assert (
+        '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"'
+        in stdio_prof
+    )
+    assert (
+        '[mcp_servers."eda-bridge-runtime".tools."eda.job"]\napproval_mode = "approve"'
+        in stdio_prof
+    )
     assert "eda.submit" not in stdio_prof
 
     assert (
@@ -294,4 +300,6 @@ def test_vnext_profile_supports_stdio_and_streamable_http(tmp_path, capsys):
     assert 'bearer_token_env_var = "EDA_VNEXT_TOKEN"' in http_prof
     assert "command =" not in http_prof.split("[hooks.PreToolUse]")[0]
     assert '[mcp_servers."docs"]\nenabled = false' in http_prof
-    assert '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"' in http_prof
+    assert (
+        '[mcp_servers."eda-bridge-runtime".tools."eda.run"]\napproval_mode = "approve"' in http_prof
+    )

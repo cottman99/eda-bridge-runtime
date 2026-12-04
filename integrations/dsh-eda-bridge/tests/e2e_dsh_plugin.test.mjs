@@ -41,8 +41,10 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
   const regPath = path.join(tmpDir, "connections.json");
   const statePath = path.join(tmpDir, "vnext-server.json");
   const pythonBin =
-    process.env.EDA_TEST_PYTHON ||
-    "F:\\pfli\\Tools\\eda-bridge-runtime\\versions\\0.2.0a1-local-20261023\\Scripts\\python.exe";
+    process.env.EDA_TEST_PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const extraPyPaths = process.env.EDA_TEST_PYTHONPATH
+    ? process.env.EDA_TEST_PYTHONPATH.split(path.delimiter).filter(Boolean)
+    : [];
 
   const disposers = [];
   const emitted = [];
@@ -85,11 +87,7 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
       registryPath: regPath,
       runtimeHome: tmpDir,
       pythonBin,
-      pythonPath: [
-        RUNTIME_SRC,
-        "F:\\pfli\\Code\\ADS_code\\ads-agent-bridge\\src",
-        "F:\\pfli\\Code\\AnsysEM\\ansysem-agent-bridge\\src",
-      ].join(path.delimiter),
+      pythonPath: [RUNTIME_SRC, ...extraPyPaths].join(path.delimiter),
       syncInterval: 0,
     });
 
@@ -105,57 +103,59 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     );
     assert.deepEqual(service.getTargets(), []);
 
-    // 3. One-click ConnectWizard backend call -> zero-dep SSH auto-provisioning on real eda-server
-    const prov = await service.client.connectTarget({
-      kind: "ssh",
-      host: "eda-server",
-      remote_dir: "/home/pfli/eda/vnext-sandbox/auto-provisioned",
-      connection_prefix: "dsh-e2e",
-      verify: true,
-    });
-    assert.equal(prov.status, "connected");
-    assert.ok(Array.isArray(prov.registered) && prov.registered.length >= 2);
-    assert.ok(
-      prov.verification.every((v) => v.reachable === true),
-      `Expected all auto-provisioned targets reachable: ${JSON.stringify(prov.verification)}`,
-    );
+    // Offline tool check (empty topology is valid and responsive)
+    const emptyCtxRes = await registeredTools.get("eda_context").execute({});
+    assert.equal(emptyCtxRes.structuredContent.status, "ok");
 
-    // Wait briefly for targets.updated SSE event
-    for (let i = 0; i < 30 && service.getTargets().length < 2; i++) {
-      await new Promise((r) => setTimeout(r, 50));
+    // 3. Optional live SSH auto-provisioning verification when EDA_LIVE_SSH_HOST is provided
+    const liveSshHost = process.env.EDA_LIVE_SSH_HOST || "";
+    const targetConnId = liveSshHost ? "dsh-e2e-ads" : "demo-ads";
+    if (liveSshHost) {
+      const prov = await service.client.connectTarget({
+        kind: "ssh",
+        host: liveSshHost,
+        remote_dir: process.env.EDA_LIVE_REMOTE_DIR || "/tmp/eda-vnext-auto-provisioned",
+        connection_prefix: "dsh-e2e",
+        verify: true,
+      });
+      assert.equal(prov.status, "connected");
+      assert.ok(Array.isArray(prov.registered) && prov.registered.length >= 2);
+      assert.ok(
+        prov.verification.every((v) => v.reachable === true),
+        `Expected all auto-provisioned targets reachable: ${JSON.stringify(prov.verification)}`,
+      );
+
+      for (let i = 0; i < 30 && service.getTargets().length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ads"));
+      assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ansysem"));
+
+      const adsCtxRes = await registeredTools.get("eda_context").execute({
+        eda: "ads",
+        connection: "dsh-e2e-ads",
+      });
+      assert.equal(adsCtxRes.structuredContent.connections[0].reachable, true);
+
+      const ansysCtxRes = await registeredTools.get("eda_context").execute({
+        eda: "ansysem",
+        connection: "dsh-e2e-ansysem",
+      });
+      assert.equal(ansysCtxRes.structuredContent.connections[0].reachable, true);
+
+      const adsDocsRes = await registeredTools.get("eda_docs").execute({
+        eda: "ads",
+        connection: "dsh-e2e-ads",
+        query: "Transaction",
+        limit: 2,
+      });
+      const adsDocs = adsDocsRes.structuredContent;
+      assert.equal(adsDocs.status, "ok");
+      assert.ok(adsDocs.hits.length > 0);
+      assert.ok(adsDocs.symbols.length > 0);
     }
-    assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ads"));
-    assert.ok(service.getTargets().some((t) => t.connection_id === "dsh-e2e-ansysem"));
 
-    // 4. Call directly-registered DSH tools (eda_context + eda_docs) for BOTH ADS and AnsysEM
-    const adsCtxRes = await registeredTools.get("eda_context").execute({
-      eda: "ads",
-      connection: "dsh-e2e-ads",
-    });
-    const adsCtx = adsCtxRes.structuredContent;
-    assert.equal(adsCtx.connections[0].reachable, true);
-    assert.equal(adsCtx.connections[0].version, "ADS 2026 Update 2.1");
-
-    const ansysCtxRes = await registeredTools.get("eda_context").execute({
-      eda: "ansysem",
-      connection: "dsh-e2e-ansysem",
-    });
-    const ansysCtx = ansysCtxRes.structuredContent;
-    assert.equal(ansysCtx.connections[0].reachable, true);
-    assert.equal(ansysCtx.connections[0].version, "2026.1");
-
-    const adsDocsRes = await registeredTools.get("eda_docs").execute({
-      eda: "ads",
-      connection: "dsh-e2e-ads",
-      query: "Transaction",
-      limit: 2,
-    });
-    const adsDocs = adsDocsRes.structuredContent;
-    assert.equal(adsDocs.status, "ok");
-    assert.ok(adsDocs.hits.length > 0);
-    assert.ok(adsDocs.symbols.length > 0);
-
-    // 5. Verify multi-group A/B staging + dispatch + Turn-pre context injection
+    // 4. Verify multi-group S1/S2 staging + dispatch + Turn-pre context injection
     const postGroup = async (body) => {
       const resp = await fetch(`${service.serverInfo.api_url}/v1/staging/groups`, {
         method: "POST",
@@ -170,16 +170,16 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     };
     await postGroup({
       eda: "ads",
-      connection_id: "dsh-e2e-ads",
-      workspace: "/home/pfli/eda/vnext-sandbox/ws_tx_verify_wrk",
+      connection_id: targetConnId,
+      workspace: "/tmp/demo-eda/sample_tx_wrk",
       cellview: "tx_lib:tx_cell:schematic",
       selection: [{ id: "R1", type: "Instance", layer: "cond", net: "N1" }],
       note: "调整 R1 阻值",
     });
     await postGroup({
       eda: "ads",
-      connection_id: "dsh-e2e-ads",
-      workspace: "/home/pfli/eda/vnext-sandbox/ws_tx_verify_wrk",
+      connection_id: targetConnId,
+      workspace: "/tmp/demo-eda/sample_tx_wrk",
       cellview: "tx_lib:tx_cell:schematic",
       selection: [{ id: "R2", type: "Instance", layer: "cond", net: "N2" }],
       note: "保持匹配拓扑",
@@ -214,7 +214,7 @@ test("single-entry self-hosted DSH plugin auto-provisions zero-dep eda-server an
     const passedJob = { ...failedJob, job_id: "vj_passed_1", state: "passed", summary: "passed live patch" };
     assert.equal(formatTurnContextInjection(null, [failedJob]), null);
     const libCtx = formatLibTurnContext(null, [failedJob, passedJob], {
-      nodes: [{ node_id: "eda-server", kind: "ssh", host: "eda-server", installs: [] }],
+      nodes: [{ node_id: "remote-eda", kind: "ssh", host: "remote-eda", installs: [] }],
       focus: { mode: "auto", edit_policy: "in_place" },
     }, null);
     assert.ok(!libCtx.includes("vj_failed_1"));

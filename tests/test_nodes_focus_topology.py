@@ -214,9 +214,7 @@ def test_five_level_routing_soft_focus_locked_focus_and_workspace_pin(tmp_path: 
         # 3. Workspace .eda-target.json pins a project directory to s2
         proj = tmp_path / "pa_2027_wrk"
         proj.mkdir()
-        (proj / ".eda-target.json").write_text(
-            json.dumps({"ads": "sim-gpu-ads"}), encoding="utf-8"
-        )
+        (proj / ".eda-target.json").write_text(json.dumps({"ads": "sim-gpu-ads"}), encoding="utf-8")
         res_ws = control.run(
             eda="ads",
             workspace=str(proj),

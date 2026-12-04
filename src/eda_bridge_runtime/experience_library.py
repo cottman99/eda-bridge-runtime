@@ -119,7 +119,7 @@ def validate_experience_asset(metadata: dict[str, Any], *, body: str) -> None:
         raise ValueError("experience asset applies_to must be an object")
     if not isinstance(metadata["validation"], dict):
         raise ValueError("experience asset validation must be an object")
-    if not isinstance(metadata["confidence"], (int, float)) or not 0 <= metadata["confidence"] <= 1:
+    if not isinstance(metadata["confidence"], int | float) or not 0 <= metadata["confidence"] <= 1:
         raise ValueError("experience asset confidence must be between zero and one")
     if not isinstance(metadata["last_verified"], str) or len(metadata["last_verified"]) != 10:
         raise ValueError("experience asset last_verified must be an ISO date")

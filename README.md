@@ -17,7 +17,7 @@
 
 ## Use official ADS and Ansys APIs through one execution path
 
-Runtime 0.2.0a2 keeps target ownership, retry identity, cancellation and readback together. Install either vendor Bridge independently. Official Python stays available when Markdown or experience assets are absent.
+Runtime 0.3.0a1 keeps target ownership, retry identity, cancellation and readback together. Install either vendor Bridge independently. Official Python stays available when Markdown or experience assets are absent.
 
 Copied `EDA_CONTEXT:v2:` values now contain readable JSON. You can see the project,
 design, software version and live session before handing the context to an Agent.
@@ -140,7 +140,7 @@ materially heavier. See the [ADS adapter's audited method and data](https://gith
 Install Runtime on the computer where the Agent runs:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.2.0a2"
+python -m pip install "eda-bridge-runtime==0.3.0a1"
 eda-runtime doctor
 ```
 

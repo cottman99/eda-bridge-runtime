@@ -119,14 +119,16 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "ADS tip: context['designs']['lib:cell:view'] gives all open read-only designs "
             "(Design exposes .lib_name/.cell_name/.view_name/.lcv_name, NOT .name). "
             "inst.bbox is a BoxF (read .x1, .y1, .x2, .y2 — NOT iterable); inst.parameters is a "
-            "collection with NO .keys() (iterate `for p in inst.parameters:` or index `inst.parameters['name'].value`). "
+            "collection with NO .keys() (iterate `for p in inst.parameters:` or index "
+            "`inst.parameters['name'].value`). "
             "Return JSON-serializable primitives (float/str/dict/list) only. "
             "AEDT 3D Layout tip: attaches live without copying .aedt; api delegates directly to "
             "Hfss3dLayout (both api.modeler and api.app.modeler work). Use "
             "api.modeler.geometries[name].obounding_box (plus placement_layer, net_name); "
-            "Modeler3DLayout has NO .primitives, and avoid geometries[name].bounding_box which returns [0,0,0,0]. "
-            "Set consume_staging=true to atomically consume ONLY this EDA's staged groups upon success "
-            "(safe to pass in parallel on ADS and AEDT calls)."
+            "Modeler3DLayout has NO .primitives, and avoid geometries[name].bounding_box "
+            "which returns [0,0,0,0]. "
+            "Set consume_staging=true to atomically consume ONLY this EDA's staged groups "
+            "upon success (safe to pass in parallel on ADS and AEDT calls)."
         ),
         "inputSchema": _obj_schema(
             {
@@ -134,7 +136,9 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
                 "code": {
                     "type": "string",
                     "minLength": 5,
-                    "description": "Official read-only Python defining def run(api, context) -> dict.",
+                    "description": (
+                        "Official read-only Python defining def run(api, context) -> dict."
+                    ),
                 },
                 "summary": {
                     "type": "string",
@@ -194,27 +198,41 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "branches, or copies unless requested or edit_policy requires it. "
             "ADS live_patch tip: context['design'] is already resolved to the target open design "
             "(pass cellview='lib:cell:view' for a non-active open window) and auto-wrapped in "
-            "db_uu.Transaction — mutate directly and trigger PCell callbacks when updating parameters: "
-            "e.g. `inst = context['design'].instances['inst_name']; inst.parameters['param_name'].value = 'new_val'; "
-            "api.de.db.invoke_parameter_changed_callback(inst, ['param_name'])` (this immediately recomputes "
-            "derived PDK parameters and regenerates PCell layout artwork inside the transaction, "
-            "so run() can read back updated params and inst.bbox (.x1/.y1/.x2/.y2) in ONE call without extra inspect loops). "
-            "Return plain JSON primitives (str/float/dict/list; NEVER return Design/Instance/Param/BoxF objects). "
-            "validate_code is optional: omit for routine parameter edits where run() returns readback values directly; "
-            "when used, return {'status': 'passed', ...} using verified attrs only. "
-            "AEDT tip: api exposes Hfss3dLayout methods directly in BOTH live_patch and copy_solve "
-            "(use api.modeler, api.variable_manager, api.analyze_setup, api.post — do NOT rely on api.app in copy_solve). "
-            "In live_patch, aedt_undo undoes 1 step (pass branch_name for atomic multi-step geometry edits). "
-            "ADS copy_solve tip: opens context['workspace'] via api.de.open_workspace(context['workspace']), "
-            "generates netlist via api.db.open_design('lib:cell:schematic', api.db.DesignMode.READ_ONLY).generate_netlist(), "
-            "runs keysight.edatoolbox.ads.CircuitSimulator().run_netlist(netlist, output_dir=...), and reads .ds via "
-            "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy and reads reports via api.post.get_solution_data(...). "
-            "Long solves (EM/large circuits): copy_solve runs in an isolated sibling copy without locking the live window, "
-            "exposes context['helpers'] (AnsysEM: configure_discrete_sweep, solve_and_extract_sparams, preflight_summary, emit_progress; "
-            "ADS: run_schematic_sim, emit_progress), and promotes files written to context['artifact_root'] (plus auto summary.json / sparams.json / .sNp) "
-            "into the job's output artifact_root for fast readback. Solver budget defaults: max_runtime_seconds (3600s AEDT / 1800s ADS) + stall_timeout_seconds (900s). "
-            "Pass wait_seconds=20 only for quick circuit sims if you want inline completion; if eda.run returns state='running' "
-            "(detached=True), report the job_id and current progress to the user and end the turn — do NOT spin-loop eda.job(action='wait')."
+            "db_uu.Transaction — mutate directly and trigger PCell callbacks when updating "
+            "parameters: e.g. `inst = context['design'].instances['inst_name']; "
+            "inst.parameters['param_name'].value = 'new_val'; "
+            "api.de.db.invoke_parameter_changed_callback(inst, ['param_name'])` (this immediately "
+            "recomputes derived PDK parameters and regenerates PCell layout artwork inside the "
+            "transaction, so run() can read back updated params and inst.bbox "
+            "(.x1/.y1/.x2/.y2) in ONE call without extra inspect loops). "
+            "Return plain JSON primitives (str/float/dict/list; "
+            "NEVER return Design/Instance/Param/BoxF objects). "
+            "validate_code is optional: omit for routine parameter edits where run() returns "
+            "readback values directly; when used, return {'status': 'passed', ...} "
+            "using verified attrs only. "
+            "AEDT tip: api exposes Hfss3dLayout methods directly in BOTH live_patch and "
+            "copy_solve (use api.modeler, api.variable_manager, api.analyze_setup, api.post — "
+            "do NOT rely on api.app in copy_solve). "
+            "In live_patch, aedt_undo undoes 1 step "
+            "(pass branch_name for atomic multi-step geometry edits). "
+            "ADS copy_solve tip: opens context['workspace'] via "
+            "api.de.open_workspace(context['workspace']), generates netlist via "
+            "api.db.open_design('lib:cell:schematic', api.db.DesignMode.READ_ONLY)"
+            ".generate_netlist(), runs keysight.edatoolbox.ads.CircuitSimulator()"
+            ".run_netlist(netlist, output_dir=...), and reads .ds via "
+            "keysight.ads.dataset.open(...); AEDT copy_solve runs on the staged .aedt copy "
+            "and reads reports via api.post.get_solution_data(...). "
+            "Long solves (EM/large circuits): copy_solve runs in an isolated sibling copy "
+            "without locking the live window, exposes context['helpers'] "
+            "(AnsysEM: configure_discrete_sweep, solve_and_extract_sparams, preflight_summary, "
+            "emit_progress; ADS: run_schematic_sim, emit_progress), and promotes files written "
+            "to context['artifact_root'] (plus auto summary.json / sparams.json / .sNp) "
+            "into the job's output artifact_root for fast readback. "
+            "Solver budget defaults: max_runtime_seconds (3600s AEDT / 1800s ADS) + "
+            "stall_timeout_seconds (900s). Pass wait_seconds=20 only for quick circuit sims if "
+            "you want inline completion; if eda.run returns state='running' (detached=True), "
+            "report the job_id and current progress to the user and end the turn — "
+            "do NOT spin-loop eda.job(action='wait')."
         ),
         "inputSchema": _obj_schema(
             {
@@ -314,8 +332,9 @@ VNEXT_TOOLS: list[dict[str, Any]] = [
             "verified_memory (action='remember'), or cancel a running solve. "
             "Do NOT auto-call action='accept' or 'rollback' after a live_patch unless the user "
             "explicitly asks — leave live_patch jobs pending so the engineer can review and click "
-            "Accept or Revert in the UI. For long detached copy_solve jobs, prefer action='status' "
-            "or let the UI progress/completion notification handle waiting instead of polling action='wait'."
+            "Accept or Revert in the UI. For long detached copy_solve jobs, prefer "
+            "action='status' or let the UI progress/completion notification handle waiting "
+            "instead of polling action='wait'."
         ),
         "inputSchema": _obj_schema(
             {
@@ -1314,15 +1333,35 @@ class VNextControlPlane:
                     "summary": existing["summary"],
                     "diff_summary": payload.get("diff_summary"),
                     "rollback_mode": existing["rollback_mode"],
-                    **({"rollback_scope": payload["rollback_scope"]} if payload.get("rollback_scope") else {}),
-                    **({"rollback_warning": payload["rollback_warning"]} if payload.get("rollback_warning") else {}),
-                    **({"pre_modified": payload["pre_modified"]} if "pre_modified" in payload else {}),
+                    **(
+                        {"rollback_scope": payload["rollback_scope"]}
+                        if payload.get("rollback_scope")
+                        else {}
+                    ),
+                    **(
+                        {"rollback_warning": payload["rollback_warning"]}
+                        if payload.get("rollback_warning")
+                        else {}
+                    ),
+                    **(
+                        {"pre_modified": payload["pre_modified"]}
+                        if "pre_modified" in payload
+                        else {}
+                    ),
                     "rollback_ready": existing["rollback_ready"],
                     "metrics": payload.get("metrics"),
                     "artifacts": payload.get("artifacts", []),
                     "evidence_paths": payload.get("evidence_paths", []),
-                    **({"output_workspace": payload["output_workspace"]} if payload.get("output_workspace") else {}),
-                    **({"artifact_root": payload["artifact_root"]} if payload.get("artifact_root") else {}),
+                    **(
+                        {"output_workspace": payload["output_workspace"]}
+                        if payload.get("output_workspace")
+                        else {}
+                    ),
+                    **(
+                        {"artifact_root": payload["artifact_root"]}
+                        if payload.get("artifact_root")
+                        else {}
+                    ),
                     "program_result": payload.get("program_result"),
                     "validation_result": payload.get("validation_result"),
                 }
@@ -1481,7 +1520,9 @@ class VNextControlPlane:
         rollback_ready = bool(data.get("rollback_ready", False)) and rollback_mode != "none"
         remote_patch_id = str(data.get("patch_id") or patch_id)
 
-        rollback_scope = str(data.get("rollback_scope") or ("none" if rollback_mode == "none" else ""))
+        rollback_scope = str(
+            data.get("rollback_scope") or ("none" if rollback_mode == "none" else "")
+        )
         rollback_warning = data.get("rollback_warning")
         payload_updates = {
             "diff_summary": data.get("diff_summary") or summary_clean,
@@ -1594,7 +1635,11 @@ class VNextControlPlane:
                     "rollback_mode": rollback_mode,
                     **({"rollback_scope": rollback_scope} if rollback_scope else {}),
                     **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
-                    **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
+                    **(
+                        {"pre_modified": payload_updates["pre_modified"]}
+                        if "pre_modified" in payload_updates
+                        else {}
+                    ),
                     "rollback_ready": rollback_ready,
                     "workspace": payload_updates.get("workspace"),
                     "cellview": payload_updates.get("cellview"),
@@ -1628,7 +1673,7 @@ class VNextControlPlane:
                     "next_action": (
                         f"Isolated copy_solve detached in background "
                         f"(budget={effective_max_runtime}s, stall={effective_stall}s). "
-                        f"Report job_id={updated['job_id']} and progress to the user and end the turn; "
+                        f"Report job_id={updated['job_id']} and progress to the user; "
                         "do not spin-loop eda.job(action='wait')."
                     )
                 }
@@ -1640,9 +1685,17 @@ class VNextControlPlane:
             "rollback_mode": rollback_mode,
             **({"rollback_scope": rollback_scope} if rollback_scope else {}),
             **({"rollback_warning": str(rollback_warning)} if rollback_warning else {}),
-            **({"pre_modified": payload_updates["pre_modified"]} if "pre_modified" in payload_updates else {}),
+            **(
+                {"pre_modified": payload_updates["pre_modified"]}
+                if "pre_modified" in payload_updates
+                else {}
+            ),
             "rollback_ready": rollback_ready,
-            **({"progress": payload_updates["progress"]} if payload_updates.get("progress") is not None else {}),
+            **(
+                {"progress": payload_updates["progress"]}
+                if payload_updates.get("progress") is not None
+                else {}
+            ),
             **(
                 {"elapsed_seconds": payload_updates["elapsed_seconds"]}
                 if payload_updates.get("elapsed_seconds") is not None
@@ -1653,8 +1706,16 @@ class VNextControlPlane:
             "metrics": payload_updates.get("metrics"),
             "artifacts": payload_updates.get("artifacts", []),
             "evidence_paths": payload_updates.get("evidence_paths", []),
-            **({"output_workspace": payload_updates["output_workspace"]} if payload_updates.get("output_workspace") else {}),
-            **({"artifact_root": payload_updates["artifact_root"]} if payload_updates.get("artifact_root") else {}),
+            **(
+                {"output_workspace": payload_updates["output_workspace"]}
+                if payload_updates.get("output_workspace")
+                else {}
+            ),
+            **(
+                {"artifact_root": payload_updates["artifact_root"]}
+                if payload_updates.get("artifact_root")
+                else {}
+            ),
             "program_result": payload_updates.get("program_result"),
             "validation_result": payload_updates.get("validation_result"),
             **(
@@ -1662,7 +1723,9 @@ class VNextControlPlane:
                 if staging_consumed
                 else {}
             ),
-            **({"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}),
+            **(
+                {"drift_warnings": drift_warnings} if (mode == "inspect" and drift_warnings) else {}
+            ),
             **({"error": err_obj} if err_obj else {}),
         }
 
@@ -1679,9 +1742,7 @@ class VNextControlPlane:
         note: str | None = None,
     ) -> dict[str, Any]:
         if action not in {"status", "wait", "accept", "rollback", "cancel", "remember"}:
-            raise ValueError(
-                "action must be status, wait, accept, rollback, cancel, or remember"
-            )
+            raise ValueError("action must be status, wait, accept, rollback, cancel, or remember")
         record = self.jobs.get(job_id)
         spec = self.registry.resolve(connection_id=connection or record["connection_id"])
 
@@ -1958,8 +2019,16 @@ class VNextControlPlane:
             ),
             "summary": record["summary"],
             "rollback_mode": record["rollback_mode"],
-            **({"rollback_scope": payload["rollback_scope"]} if payload.get("rollback_scope") else {}),
-            **({"rollback_warning": payload["rollback_warning"]} if payload.get("rollback_warning") else {}),
+            **(
+                {"rollback_scope": payload["rollback_scope"]}
+                if payload.get("rollback_scope")
+                else {}
+            ),
+            **(
+                {"rollback_warning": payload["rollback_warning"]}
+                if payload.get("rollback_warning")
+                else {}
+            ),
             **({"pre_modified": payload["pre_modified"]} if "pre_modified" in payload else {}),
             "rollback_ready": record["rollback_ready"],
             "accepted": record["accepted"],
@@ -1984,7 +2053,11 @@ class VNextControlPlane:
             "metrics": payload.get("metrics"),
             "artifacts": payload.get("artifacts", []),
             "evidence_paths": payload.get("evidence_paths", []),
-            **({"output_workspace": payload["output_workspace"]} if payload.get("output_workspace") else {}),
+            **(
+                {"output_workspace": payload["output_workspace"]}
+                if payload.get("output_workspace")
+                else {}
+            ),
             **({"artifact_root": payload["artifact_root"]} if payload.get("artifact_root") else {}),
             "program_result": payload.get("program_result"),
             "validation_result": payload.get("validation_result"),
@@ -2025,11 +2098,12 @@ class VNextMCPHandler:
                     "serverInfo": VNEXT_SERVER_INFO,
                     "instructions": (
                         "Use eda.context to inspect active sessions and staged annotations "
-                        "(pass refs=['S1', ...] whenever the user references [@eda:S1 ...] or S1..Sn "
-                        "to resolve exact workspace/objects/notes from active or ring history), "
-                        "eda.docs to verify version-locked APIs, eda.inspect for read-only "
-                        "queries across live sessions (with consume_staging=true on the final call), "
-                        "eda.run for live_patch or copy_solve, and eda.job to track, accept, or rollback."
+                        "(pass refs=['S1', ...] whenever the user references [@eda:S1 ...] "
+                        "or S1..Sn to resolve exact workspace/objects/notes from active or "
+                        "ring history), eda.docs to verify version-locked APIs, eda.inspect "
+                        "for read-only queries across live sessions (with consume_staging=true "
+                        "on the final call), eda.run for live_patch or copy_solve, and "
+                        "eda.job to track, accept, or rollback."
                     ),
                 },
             )

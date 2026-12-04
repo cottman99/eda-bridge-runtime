@@ -155,9 +155,7 @@ def _build_fts_cache(
 ) -> bool:
     try:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix="sym-", suffix=".sqlite3.tmp", dir=db_path.parent
-        )
+        fd, tmp_name = tempfile.mkstemp(prefix="sym-", suffix=".sqlite3.tmp", dir=db_path.parent)
         os.close(fd)
         tmp_path = Path(tmp_name)
     except OSError:

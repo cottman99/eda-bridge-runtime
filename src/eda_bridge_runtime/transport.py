@@ -101,9 +101,7 @@ class PersistentStdioTransport(Transport):
         self, payload: dict[str, Any], *, timeout_override: float | None = None
     ) -> dict[str, Any]:
         assert self._process and self._process.stdin
-        timeout = (
-            float(timeout_override) if timeout_override is not None else self.timeout_seconds
-        )
+        timeout = float(timeout_override) if timeout_override is not None else self.timeout_seconds
         self._process.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
         self._process.stdin.flush()
         try:
@@ -111,9 +109,7 @@ class PersistentStdioTransport(Transport):
         except queue.Empty as exc:
             # Close poisoned subprocess so a delayed reply can never desync the next call.
             self.close()
-            raise TimeoutError(
-                f"runtime stdio timed out after {timeout:g} seconds"
-            ) from exc
+            raise TimeoutError(f"runtime stdio timed out after {timeout:g} seconds") from exc
         if not line:
             error = "\n".join(self._stderr_tail)
             self.close()

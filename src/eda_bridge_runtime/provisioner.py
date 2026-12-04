@@ -785,9 +785,7 @@ def provision_ssh_host(
         )
 
     tar_bytes, bundle_meta = build_stdlib_bundle(extra_search_dirs=extra_search_dirs)
-    deploy_cmd = (
-        f"rm -rf '{remote_lib}' && mkdir -p '{remote_lib}' && tar -xzf - -C '{remote_lib}'"
-    )
+    deploy_cmd = f"rm -rf '{remote_lib}' && mkdir -p '{remote_lib}' && tar -xzf - -C '{remote_lib}'"
     deploy_proc = _run_ssh(
         host,
         deploy_cmd,
@@ -824,9 +822,8 @@ def provision_ssh_host(
 
     if "ads_agent_bridge" in bundle_meta["packages"]:
         for idx, ads_info in enumerate(chosen_ads):
-            ads_py = (
-                (remote_python or "").strip()
-                or str(ads_info.get("bundled_python") or remote_py)
+            ads_py = (remote_python or "").strip() or str(
+                ads_info.get("bundled_python") or remote_py
             )
             ver_name = str(ads_info.get("name") or f"ads-{idx + 1}")
             cid = _resolve_provision_connection_id(

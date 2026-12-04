@@ -179,20 +179,16 @@ def render_profile(
 ) -> str:
     if surface not in {"legacy", "vnext"}:
         raise ValueError("surface must be 'legacy' or 'vnext'")
-    if mcp_url is not None:
-        if (
-            not mcp_url
-            or not mcp_url.startswith(("http://", "https://"))
-            or any(char in mcp_url for char in ('"', "\r", "\n"))
-        ):
-            raise ValueError(
-                "mcp_url must be an http(s) URL without quotes or newlines"
-            )
-    if bearer_token_env_var is not None:
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", bearer_token_env_var):
-            raise ValueError(
-                "bearer_token_env_var must be a valid environment variable name"
-            )
+    if mcp_url is not None and (
+        not mcp_url
+        or not mcp_url.startswith(("http://", "https://"))
+        or any(char in mcp_url for char in ('"', "\r", "\n"))
+    ):
+        raise ValueError("mcp_url must be an http(s) URL without quotes or newlines")
+    if bearer_token_env_var is not None and not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*", bearer_token_env_var
+    ):
+        raise ValueError("bearer_token_env_var must be a valid environment variable name")
     enabled_paths = choose_enabled_skill_paths(skills, keep_names)
     module_args: list[str] = []
     if runtime_command is None:
@@ -289,9 +285,7 @@ def render_profile(
         )
     if approve_mutations:
         approve_tools = (
-            ("eda.run", "eda.job")
-            if surface == "vnext"
-            else ("eda.submit", "eda.run_plan")
+            ("eda.run", "eda.job") if surface == "vnext" else ("eda.submit", "eda.run_plan")
         )
         for tool_name in approve_tools:
             lines.extend(

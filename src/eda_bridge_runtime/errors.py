@@ -39,7 +39,7 @@ def error_facts(exc: Exception, *, phase: str = "execution") -> dict[str, Any]:
         phase = "environment"
     elif isinstance(exc, PermissionError):
         code = "access_denied"
-    elif isinstance(exc, (ValueError, TypeError)):
+    elif isinstance(exc, ValueError | TypeError):
         code = "invalid_request"
     elif isinstance(exc, FileNotFoundError):
         code = "source_missing"

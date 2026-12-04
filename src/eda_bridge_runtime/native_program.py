@@ -277,7 +277,7 @@ def validate_native_program(value: Any) -> dict[str, Any]:
     if not isinstance(selectors, dict) or len(selectors) > 32:
         raise ValueError("scope.selectors must be an object with at most 32 fields")
     for key, item in selectors.items():
-        if not _IDENTIFIER.fullmatch(str(key)) or not isinstance(item, (str, int, float, bool)):
+        if not _IDENTIFIER.fullmatch(str(key)) or not isinstance(item, str | int | float | bool):
             raise ValueError("scope.selectors must contain bounded scalar fields")
     read_paths = _paths(scope["read_paths"], name="scope.read_paths")
     write_paths = _paths(scope["write_paths"], name="scope.write_paths")

@@ -209,13 +209,9 @@ class VNextJobStore:
         new_job_id: str,
         rollback_mode: str = "",
     ) -> list[dict[str, Any]]:
-        """Auto-accept older unaccepted patches on the same cellview (LIFO in-place or same branch)."""
+        """Auto-accept older open patches on the same cellview (LIFO in-place or same branch)."""
         in_place_modes = {"revert_unsaved", "aedt_undo", "transaction"}
-        target_modes = (
-            {"delete_branch"}
-            if rollback_mode == "delete_branch"
-            else in_place_modes
-        )
+        target_modes = {"delete_branch"} if rollback_mode == "delete_branch" else in_place_modes
         superseded: list[dict[str, Any]] = []
         target_cv = str(cellview or "").strip() or None
         if rollback_mode == "delete_branch" and target_cv is None:

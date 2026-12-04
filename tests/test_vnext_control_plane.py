@@ -42,9 +42,7 @@ class MockRemoteAdapter(Transport):
                 self.remote_batch = {
                     **self.remote_batch,
                     "groups": [
-                        g
-                        for g in self.remote_batch["groups"]
-                        if g.get("group_id") not in dismissed
+                        g for g in self.remote_batch["groups"] if g.get("group_id") not in dismissed
                     ],
                 }
             return ResponseEnvelope(
@@ -55,14 +53,12 @@ class MockRemoteAdapter(Transport):
                     "data": {
                         "version": "ADS 2026 Update 2.1" if self.eda == "ads" else "AEDT 2026 R1",
                         "active_session": {
-                            "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                            "workspace": "/tmp/demo-eda/MyRF_wrk",
                             "cellview": "lib:coupler:layout",
                             "display": ":4",
                         },
                         "fingerprints": {
-                            "/home/pfli/eda/vnext-sandbox/MyRF_wrk|lib:coupler:layout": (
-                                self.live_fingerprint
-                            )
+                            "/tmp/demo-eda/MyRF_wrk|lib:coupler:layout": (self.live_fingerprint)
                         },
                         "staged_batch": self.remote_batch,
                     }
@@ -134,12 +130,18 @@ class MockRemoteAdapter(Transport):
                                 )
                             ),
                             **(
-                                {"rollback_warning": getattr(self, "rollback_warning")}
-                                if (mode == "live_patch" and not request.payload.get("branch_name") and getattr(self, "rollback_warning", None))
+                                {"rollback_warning": self.rollback_warning}
+                                if (
+                                    mode == "live_patch"
+                                    and not request.payload.get("branch_name")
+                                    and getattr(self, "rollback_warning", None)
+                                )
                                 else {}
                             ),
                             "pre_modified": bool(getattr(self, "pre_modified", False)),
-                            "rollback_ready": False if mode == "inspect" else (self.rollback_mode != "none"),
+                            "rollback_ready": False
+                            if mode == "inspect"
+                            else (self.rollback_mode != "none"),
                             "program_result": {"updated_shapes": 2},
                             "validation_result": {"status": "passed"},
                             "workspace": request.payload.get("workspace"),
@@ -179,7 +181,7 @@ class MockRemoteAdapter(Transport):
                     "data": {
                         "state": "passed",
                         "metrics": {"s11_db_min": -21.4, "s21_db": -0.32},
-                        "evidence_paths": ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"],
+                        "evidence_paths": ["/tmp/demo-eda/out/sparams.csv"],
                     }
                 },
             )
@@ -315,7 +317,7 @@ def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
             body={
                 "eda": "ads",
                 "connection_id": "ads-display4",
-                "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                "workspace": "/tmp/demo-eda/MyRF_wrk",
                 "cellview": "lib:coupler:layout",
                 "cellview_fingerprint": "sha256:fp_initial_001",
                 "selection": [{"id": "obj_1", "type": "polygon", "layer": "M4", "net": "RF_IN"}],
@@ -333,7 +335,7 @@ def test_phase1_full_http_mcp_sse_and_rollback(tmp_path: Path) -> None:
             body={
                 "eda": "ads",
                 "connection_id": "ads-display4",
-                "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                "workspace": "/tmp/demo-eda/MyRF_wrk",
                 "cellview": "lib:coupler:layout",
                 "cellview_fingerprint": "sha256:fp_initial_001",
                 "selection": [{"id": "obj_2", "type": "pin", "layer": "M4", "net": "RF_OUT"}],
@@ -530,7 +532,7 @@ def test_phase1_remote_staging_sync_drift_and_copy_solve(tmp_path: Path) -> None
                     "group_id": "remote_G1",
                     "label": "A组",
                     "eda": "ads",
-                    "workspace": "/home/pfli/eda/vnext-sandbox/MyRF_wrk",
+                    "workspace": "/tmp/demo-eda/MyRF_wrk",
                     "cellview": "lib:coupler:layout",
                     "cellview_fingerprint": "sha256:fp_initial_001",
                     "selection": [
@@ -589,17 +591,31 @@ def test_phase1_remote_staging_sync_drift_and_copy_solve(tmp_path: Path) -> None
         done = control.job(job_id=solve["job_id"], action="wait", wait_seconds=5)
         assert done["state"] == "passed"
         assert done["metrics"]["s11_db_min"] == -21.4
-        assert done["evidence_paths"] == ["/home/pfli/eda/vnext-sandbox/out/sparams.csv"]
+        assert done["evidence_paths"] == ["/tmp/demo-eda/out/sparams.csv"]
 
         # Accept marks live patch accepted and clears active groups (no zombie items)
         acc = control.job(job_id=no_rb["job_id"], action="accept")
         assert acc["accepted"] is True
         assert control.staging.snapshot()["groups"] == []
 
-        # Inspect mode works even while locked onto ans-display4, passes multi-cellviews cleanly, and sets rollback_mode=none
+        # Inspect mode works even while locked onto ans-display4 and sets rollback_mode=none
         control.focus.set(mode="focus", connection_id="ansys-display4", locked=True)
-        control.staging.upsert_group({"eda": "ads", "connection_id": "ads-display4", "cellview": "lib:c1:layout", "note": "n1"})
-        control.staging.upsert_group({"eda": "ads", "connection_id": "ads-display4", "cellview": "lib:c2:layout", "note": "n2"})
+        control.staging.upsert_group(
+            {
+                "eda": "ads",
+                "connection_id": "ads-display4",
+                "cellview": "lib:c1:layout",
+                "note": "n1",
+            }
+        )
+        control.staging.upsert_group(
+            {
+                "eda": "ads",
+                "connection_id": "ads-display4",
+                "cellview": "lib:c2:layout",
+                "note": "n2",
+            }
+        )
         insp = control.run(
             eda="ads",
             mode="inspect",
@@ -685,7 +701,7 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
                 {
                     "group_id": "remote_G_ansys",
                     "eda": "ansysem",
-                    "cellview": "Diff_Via:diffViaNominal",
+                    "cellview": "Demo_Via:Design1",
                     "note": "inspect ansys",
                 }
             ],
@@ -694,7 +710,12 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
 
         handler = VNextMCPHandler(control)
         ctx_reply = handler.handle(
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "eda.context", "arguments": {}}}
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "eda.context", "arguments": {}},
+            }
         )
         assert ctx_reply is not None
         assert len(control.staging.snapshot()["groups"]) == 2
@@ -720,7 +741,7 @@ def test_eda_inspect_consume_staging_prunes_local_and_remote(tmp_path: Path) -> 
         assert res_data["status"] == "passed"
         assert res_data["mode"] == "inspect"
         assert res_data["staging_consumed"] is True
-        # ADS group is gone locally & remotely, while AnsysEM group remains untouched and renumbered to #1
+        # ADS group is gone locally & remotely; AnsysEM group remains renumbered to #1
         rem_groups = control.staging.snapshot()["groups"]
         assert len(rem_groups) == 1
         assert rem_groups[0]["eda"] == "ansysem"
@@ -839,7 +860,7 @@ def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path)
         assert p_branch["rollback_scope"] == "atomic_branch"
         assert control.jobs.get(p1["job_id"])["rollback_ready"] is True
 
-        # 4. Stacked in-place Patch 2 on lib:c1:layout -> supersedes p1, keeps p_other & p_branch ready
+        # 4. Stacked in-place Patch 2 on lib:c1:layout supersedes p1 only
         adapters["ads-display4"].rollback_mode = "revert_unsaved"
         adapters["ads-display4"].pre_modified = True
         adapters["ads-display4"].rollback_scope = "to_last_disk_save"
@@ -862,7 +883,7 @@ def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path)
         assert control.jobs.get(p_other["job_id"])["rollback_ready"] is True
         assert control.jobs.get(p_branch["job_id"])["rollback_ready"] is True
 
-        # 5. Follow-up delete_branch patch on the SAME branch supersedes earlier bar on that branch only
+        # 5. Follow-up delete_branch patch on SAME branch supersedes earlier bar on that branch
         adapters["ads-display4"].rollback_mode = "delete_branch"
         p_branch_2 = control.run(
             eda="ads",
@@ -874,7 +895,9 @@ def test_rollback_scope_warning_propagation_and_lifo_superseding(tmp_path: Path)
         )
         assert control.jobs.get(p_branch["job_id"])["accepted"] is True
         assert control.jobs.get(p_branch["job_id"])["rollback_ready"] is False
-        assert control.jobs.get(p_branch["job_id"])["payload"]["superseded_by"] == p_branch_2["job_id"]
+        assert (
+            control.jobs.get(p_branch["job_id"])["payload"]["superseded_by"] == p_branch_2["job_id"]
+        )
         assert control.jobs.get(p_branch_2["job_id"])["rollback_ready"] is True
         assert control.jobs.get(p_other["job_id"])["rollback_ready"] is True
     finally:
@@ -928,7 +951,7 @@ def test_immutable_selection_handles_ring_history_and_antihijack_clipboard(tmp_p
     control, adapters, _ = _make_setup(tmp_path)
     control._clipboard_writer = lambda txt: (copied_clips.append(txt), True)[1]
     try:
-        # 1. Remote already had a copy_stamp BEFORE Runtime started -> NEVER hijack clipboard on initial sync
+        # 1. Remote already had a copy_stamp BEFORE Runtime -> NEVER hijack clipboard on sync
         adapters["ads-display4"].remote_batch = {
             "state": "collecting",
             "copy_intent": "single",
@@ -1081,5 +1104,3 @@ def test_staging_store_reloads_external_process_writes(tmp_path: Path) -> None:
     )
     assert res2["group"]["ref_id"] == "S2"
     assert [g["ref_id"] for g in store_a.snapshot()["groups"]] == ["S1", "S2"]
-
-

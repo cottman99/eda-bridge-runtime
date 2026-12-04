@@ -157,12 +157,8 @@ class VNextHTTPServer:
     def _sync_loop(self) -> None:
         last_job_sync = 0.0
         while not self._stop_event.wait(self.sync_interval_seconds):
-            try:
-                self.control.sync_remote_staging(
-                    respect_backoff=True, probe_timeout_seconds=8.0
-                )
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                self.control.sync_remote_staging(respect_backoff=True, probe_timeout_seconds=8.0)
             now = time.monotonic()
             if now - last_job_sync >= max(2.5, self.sync_interval_seconds):
                 last_job_sync = now
@@ -360,9 +356,7 @@ class VNextHTTPServer:
                         )
                         self._send_json(
                             200,
-                            outer.control.context(
-                                eda=eda, connection=conn, node=node, refs=refs
-                            ),
+                            outer.control.context(eda=eda, connection=conn, node=node, refs=refs),
                         )
                         return
                     if path == "/v1/staging":
@@ -459,6 +453,7 @@ class VNextHTTPServer:
                         # Non-blocking background pre-warm of version-locked docs & symbol FTS5.
                         reg_list = list(result.get("registered") or [])
                         if reg_list:
+
                             def _prewarm(items: list[dict[str, Any]]) -> None:
                                 for item in items:
                                     cid = item.get("connection_id")

@@ -115,7 +115,7 @@ def _kill_by_env_token(token: str, *, grace_seconds: float) -> None:
     proc_root = Path("/proc")
     if not proc_root.is_dir():
         return
-    needle = f"EDA_BRIDGE_JOB_TOKEN={token}".encode("utf-8")
+    needle = f"EDA_BRIDGE_JOB_TOKEN={token}".encode()
     self_pid = os.getpid()
     matched: list[int] = []
     for entry in proc_root.iterdir():
@@ -201,7 +201,7 @@ def _terminate_systemd_scope(
 def _terminate_process_tree(
     process: subprocess.Popen[bytes], *, kill_tree: bool, grace_seconds: float
 ) -> bool:
-    """Stop the owned process (and process group on POSIX / tree on Windows) gracefully, then force."""
+    """Stop the owned process gracefully (POSIX group / Windows tree), then force-kill if needed."""
     if process.poll() is not None:
         return True
     if os.name == "nt":
@@ -246,7 +246,7 @@ def _terminate_process_tree(
 
 
 def _sample_watch_activity(watch_paths: Sequence[str | Path] | None) -> tuple[int, float]:
-    """Return bounded (total_bytes, max_mtime) across watched directories to detect silent solver work."""
+    """Return bounded (total_bytes, max_mtime) across watched dirs to detect silent solver work."""
     if not watch_paths:
         return (0, 0.0)
     total_bytes = 0
@@ -295,9 +295,7 @@ def _tail_text(stream, limit: int = 4096) -> str:
         return ""
 
 
-def _build_scope_command(
-    command: Sequence[str], scope_unit: str
-) -> list[str]:
+def _build_scope_command(command: Sequence[str], scope_unit: str) -> list[str]:
     """Wrap command in a transient systemd user scope with optional cgroup resource caps."""
     wrapped = [
         "systemd-run",
@@ -339,17 +337,10 @@ def run_owned_process(
     child_env["EDA_BRIDGE_JOB_TOKEN"] = job_token
 
     use_systemd_scope = (
-        os.name != "nt"
-        and isolated_copy
-        and kill_tree
-        and _systemd_user_scope_available()
+        os.name != "nt" and isolated_copy and kill_tree and _systemd_user_scope_available()
     )
     scope_unit = f"eda-bridge-{uuid.uuid4().hex[:16]}.scope" if use_systemd_scope else None
-    launch_cmd = (
-        _build_scope_command(command, scope_unit)
-        if scope_unit
-        else list(command)
-    )
+    launch_cmd = _build_scope_command(command, scope_unit) if scope_unit else list(command)
 
     options = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
@@ -363,9 +354,7 @@ def run_owned_process(
                 scope_unit, process, grace_seconds=grace, env=child_env
             )
         else:
-            stopped = _terminate_process_tree(
-                process, kill_tree=kill_tree, grace_seconds=grace
-            )
+            stopped = _terminate_process_tree(process, kill_tree=kill_tree, grace_seconds=grace)
         if kill_tree:
             _kill_by_env_token(job_token, grace_seconds=min(2.0, grace))
         return stopped
@@ -419,7 +408,8 @@ def run_owned_process(
                     if isolated_copy and kill_tree and verified_stopped:
                         raise ExecutionError(
                             "timed_out",
-                            f"Solver budget ({timeout:.0f}s) elapsed; isolated worker stopped cleanly",
+                            f"Solver budget ({timeout:.0f}s) elapsed; "
+                            "isolated worker stopped cleanly",
                             phase="execution",
                             uncertain=False,
                             evidence={
@@ -492,7 +482,9 @@ def run_owned_process(
                     if process.poll() is None:
                         _stop_worker(process, grace=0.0)
                     elif scope_unit and _scope_is_active(scope_unit, child_env):
-                        _terminate_systemd_scope(scope_unit, process, grace_seconds=0.0, env=child_env)
+                        _terminate_systemd_scope(
+                            scope_unit, process, grace_seconds=0.0, env=child_env
+                        )
             raise
         finally:
             if scope_unit and _scope_is_active(scope_unit, child_env):

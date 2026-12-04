@@ -18,8 +18,20 @@ _BLOCK_TAGS = frozenset(
 )
 _VOID_TAGS = frozenset(
     {
-        "area", "base", "br", "col", "embed", "hr", "img", "input",
-        "link", "meta", "param", "source", "track", "wbr",
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
     }
 )
 
@@ -66,11 +78,7 @@ class _StdlibMarkdownParser(HTMLParser):
         elem_id = attr_map.get("id", "")
         is_void = tag in _VOID_TAGS
 
-        is_skip = (
-            tag in _SKIP_TAGS
-            or elem_id in _SKIP_IDS
-            or bool(classes & _SKIP_CLASSES)
-        )
+        is_skip = tag in _SKIP_TAGS or elem_id in _SKIP_IDS or bool(classes & _SKIP_CLASSES)
         is_main = (
             not self._found_main
             and self._skip_depth == 0
