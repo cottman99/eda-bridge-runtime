@@ -239,6 +239,7 @@ class StagingStore:
         self._dismissed_origins: set[tuple[str, str]] = set()
         self._initialized_connections: set[str] = set()
         self._seen_copy_stamps: dict[str, str] = {}
+        self._last_file_sig: tuple[int, int] | None = None
         self._batch = self._fresh_batch()
         self._load()
 
@@ -256,13 +257,17 @@ class StagingStore:
 
     def _load(self) -> None:
         if self.path is None or not self.path.is_file():
+            self._last_file_sig = None
             return
         try:
+            st = self.path.stat()
+            sig = (int(st.st_mtime_ns), int(st.st_size))
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
         if not isinstance(data, dict) or not isinstance(data.get("batch"), dict):
             return
+        self._last_file_sig = sig
         self._batch_seq = max(1, int(data.get("batch_seq", 1)))
         self._group_seq = max(0, int(data.get("group_seq", 0)))
         self._ref_seq = max(0, int(data.get("ref_seq", 0)))
@@ -303,16 +308,34 @@ class StagingStore:
                 json.dump(payload, stream, ensure_ascii=False, indent=2)
                 stream.write("\n")
             os.replace(tmp, self.path)
+            try:
+                st = self.path.stat()
+                self._last_file_sig = (int(st.st_mtime_ns), int(st.st_size))
+            except OSError:
+                pass
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
 
+    def _reload_if_changed_locked(self) -> None:
+        if self.path is None:
+            return
+        try:
+            st = self.path.stat()
+            sig: tuple[int, int] | None = (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            sig = None
+        if sig is not None and sig != self._last_file_sig:
+            self._load()
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            self._reload_if_changed_locked()
             return copy.deepcopy(self._batch)
 
     def dismissed_origin_ids(self, connection_id: str) -> list[str]:
         with self._lock:
+            self._reload_if_changed_locked()
             return sorted(
                 origin_id
                 for cid, origin_id in self._dismissed_origins
@@ -336,6 +359,7 @@ class StagingStore:
     def resolve_refs(self, refs: Iterable[str]) -> list[dict[str, Any]]:
         """Resolve canonical selection handles (e.g. 'S1', '[@eda:S1 ...]') from queue or ring history."""
         with self._lock:
+            self._reload_if_changed_locked()
             active_by_ref = {
                 str(item.get("ref_id") or "").upper(): item
                 for item in self._batch.get("groups") or []
@@ -366,6 +390,7 @@ class StagingStore:
     def recent_refs(self, limit: int = 20) -> list[dict[str, Any]]:
         """Return compact summaries of recent selection handles (newest first)."""
         with self._lock:
+            self._reload_if_changed_locked()
             active_refs = {
                 str(item.get("ref_id") or "").upper()
                 for item in self._batch.get("groups") or []
@@ -483,6 +508,7 @@ class StagingStore:
         copy_intent = str(data.get("copy_intent") or "").strip().lower()
         clipboard_text: str | None = None
         with self._lock:
+            self._reload_if_changed_locked()
             record = self._upsert_group_locked(data)
             if copy_intent == "single":
                 clipboard_text = format_selection_handle(
@@ -505,6 +531,7 @@ class StagingStore:
 
     def set_global_note(self, note: str) -> dict[str, Any]:
         with self._lock:
+            self._reload_if_changed_locked()
             self._batch["global_note"] = str(note or "").strip()
             self._batch["updated_at"] = utc_now()
             self._save()
@@ -532,6 +559,7 @@ class StagingStore:
 
     def delete_group(self, group_id: str) -> tuple[bool, dict[str, Any]]:
         with self._lock:
+            self._reload_if_changed_locked()
             removed = self._delete_group_locked(group_id)
             if removed:
                 self._save()
@@ -545,6 +573,7 @@ class StagingStore:
 
     def clear(self) -> dict[str, Any]:
         with self._lock:
+            self._reload_if_changed_locked()
             for item in self._batch["groups"]:
                 if item.get("connection_id") and item.get("origin_group_id"):
                     self._dismissed_origins.add(
@@ -560,6 +589,7 @@ class StagingStore:
 
     def dispatch(self, *, global_note: str | None = None) -> dict[str, Any]:
         with self._lock:
+            self._reload_if_changed_locked()
             if not self._batch["groups"]:
                 raise ValueError("cannot dispatch an empty staging batch")
             if global_note is not None:
@@ -575,6 +605,7 @@ class StagingStore:
 
     def mark_consumed(self, batch_id: str | None = None) -> dict[str, Any]:
         with self._lock:
+            self._reload_if_changed_locked()
             if batch_id and self._batch.get("batch_id") != batch_id:
                 return copy.deepcopy(self._batch)
             for item in self._batch["groups"]:
@@ -597,6 +628,7 @@ class StagingStore:
             return [], self.snapshot()
         removed_ids: list[str] = []
         with self._lock:
+            self._reload_if_changed_locked()
             kept: list[dict[str, Any]] = []
             for item in self._batch["groups"]:
                 gid = str(item.get("group_id") or "")
@@ -644,6 +676,7 @@ class StagingStore:
         copy_intent_out: str | None = None
         snapshot: dict[str, Any]
         with self._lock:
+            self._reload_if_changed_locked()
             first_sync = connection_id not in self._initialized_connections
             self._initialized_connections.add(connection_id)
             existing_by_origin = {

@@ -1042,3 +1042,44 @@ def test_immutable_selection_handles_ring_history_and_antihijack_clipboard(tmp_p
     finally:
         control.close()
 
+
+def test_staging_store_reloads_external_process_writes(tmp_path: Path) -> None:
+    from eda_bridge_runtime.staging import StagingStore
+
+    staging_path = tmp_path / "vnext-staging.json"
+    store_a = StagingStore(staging_path)
+    store_b = StagingStore(staging_path)
+
+    res1 = store_a.upsert_group(
+        {
+            "eda": "ads",
+            "workspace": "/tmp/demo_wrk",
+            "cellview": "lib_a:amp:layout",
+            "selection": [{"name": "C1", "type": "inst"}],
+            "note": "first note",
+        }
+    )
+    assert res1["group"]["ref_id"] == "S1"
+
+    # Existing long-lived store_b must immediately observe store_a's S1 write.
+    resolved = store_b.resolve_refs(["[@eda:S1 amp:layout/C1]"])
+    assert len(resolved) == 1
+    assert resolved[0]["ref_id"] == "S1"
+    assert resolved[0]["note"] == "first note"
+    recent = store_b.recent_refs()
+    assert [r["ref_id"] for r in recent] == ["S1"]
+
+    # Adding via store_b must advance monotonically to S2 rather than colliding on S1.
+    res2 = store_b.upsert_group(
+        {
+            "eda": "ansysem",
+            "workspace": "/tmp/demo.aedt",
+            "cellview": "proj:design1",
+            "selection": [{"name": "trace_1", "type": "object"}],
+            "note": "second note",
+        }
+    )
+    assert res2["group"]["ref_id"] == "S2"
+    assert [g["ref_id"] for g in store_a.snapshot()["groups"]] == ["S1", "S2"]
+
+

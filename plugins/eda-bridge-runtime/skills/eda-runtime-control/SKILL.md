@@ -1,52 +1,33 @@
 ---
 name: eda-runtime-control
-description: Operate exact local or SSH EDA targets through the shared native execution, knowledge, durable job and evidence contracts.
+description: Operate live or remote EDA targets (Keysight ADS and Ansys AEDT) using the 5-tool vNext MCP surface (eda.context, eda.docs, eda.inspect, eda.run, eda.job) and inline [@eda:Sn ...] selection handles.
 ---
 
-# EDA Runtime Control
+# EDA Runtime Control (vNext)
 
-Use Runtime tools for EDA work. Every call includes a concise `purpose`.
-Local and SSH routes use the same Worker rules. A copied `EDA_CONTEXT` identifies
-the selected target; use the task's authorization rather than asking again for
-ordinary authorized operations.
+Use the 5 vNext MCP tools for all EDA inspection, editing, simulation, and documentation lookup:
 
-1. Preserve the selected installation, version, session, project and design.
-   If the task and Context establish a known contract, execute directly.
-   Use exact-operation capabilities only for missing or stale contract information.
-2. Use version-matched official docs/examples or installed SDK signatures to resolve
-   unknown API usage. Experience is optional advice. A missing wrapper, missing MD
-   or failed search is not proof that the API is unavailable or unauthorized.
-3. Submit official Python with `native.execute`, schema `eda.native-program/v1`.
-   Choose `runtime`, `mode` and `effect` independently. Both observe and mutate
-   programs use `eda.submit` and a stable `idempotency_key`; arbitrary Python never
-   uses `eda.read`. Normal imports and installed SDK dependencies are available.
-4. Verify the requested result using native readback, durable output or the declared
-   validation program. Report execution and engineering validation separately.
+1. `eda.context(eda?, connection?, node?, refs?)`
+   - Always call `eda.context` first to inspect connected nodes, live GUI sessions, active workspace/cellview, `open_cellviews`, `design_manifest`, staged selections, and `recent_refs`.
+   - When the user message contains inline handles like `[@eda:S1 ...]` or `S1`, pass `refs=["S1", ...]` to `eda.context` so the runtime resolves their exact `connection_id`, `workspace`, `cellview`, selected object names/paths, bounding boxes, and fingerprints — even if the active dock queue was already cleared or belongs to another machine/EDA.
+   - Respect `focus` mode and `edit_policy` (`in_place` vs `isolated_copy`) returned by `eda.context`.
 
-GUI Context normally selects `mode: live` in that session. Choose background or
-offline execution for an isolated output or a task needing those modes. The Bridge
-reports which modes its backend implements. Worker admission serializes conflicting
-requests across connection aliases; do not run an older writer on the same target.
+2. `eda.docs(eda, query, scope?, limit?, connection?, node?)`
+   - Look up version-locked official SDK APIs (`docs`), local package helper signatures (`symbols`), and verified tips (`memory`) before writing `eda.run` scripts when an API signature is uncertain.
 
-`eda.read` serves registered observations such as `docs.query`, `docs.get` and
-session status. Knowledge preparation is automatic and independent of execution.
-Request only the evidence needed; inspect the source kind and version. If documentation
-is insufficient, use a bounded native observation to inspect the installed SDK.
+3. `eda.inspect(eda, code, summary, connection?, node?, workspace?, cellview?, consume_staging?, wait_seconds?, ...)`
+   - Read-only observation inside the target EDA session/design without mutating design state.
 
-Accepted jobs are pending. Use bounded inline `wait` or `eda.job.wait`, then status,
-events or `eda.run.get` after reconnecting. Preserve the original idempotency key.
-Never replay an uncertain mutation with a new key. Cancellation uses `eda.job.cancel`;
-a request to cancel an active vendor call does not prove that it stopped.
+4. `eda.run(eda, code, mode, summary, validate_code?, branch_name?, connection?, node?, workspace?, cellview?, consume_staging?, wait_seconds?, ...)`
+   - `mode="live_patch"`: reversible in-place mutation with snapshot/validate/auto-rollback (`validate_code` recommended).
+   - `mode="copy_solve"`: detached background simulation/solve on an isolated branch copy (returns a durable `job_id`).
+   - Pass `consume_staging=true` only once a queued staged batch has been intentionally acted upon and verified.
 
-Use `eda.run_plan` for 2..16 already-decided ordered steps on one connection. Each
-step needs its own purpose and each mutation a stable key. Plan views are read-only.
-`result_view` uses known RFC 6901 pointers; omit it while exploring an unknown result.
-Runtime wait bounds are 1,000..300,000 ms, polling 100..5,000 ms. A wait timeout
-does not cancel the vendor task.
+5. `eda.job(job_id, action, connection?, wait_seconds?, title?, note?)`
+   - Manage asynchronous jobs (`status`, `wait`, `cancel`, `accept`, `rollback`) and promote verified takeaways (`action="remember"`).
 
-Only release resources explicitly returned as `runtime-owned`, using their returned
-release fields. Keep user-owned and reused GUI sessions open. After upgrading,
-`eda.connection.reset` refreshes the Runtime transport without closing EDA.
+## Ground Rules
 
-Do not place private project paths, manuals, credentials or task geometry in public
-configuration, Skills or experience assets.
+- Never guess design geometry, cellview names, netlists, or simulation results: verify via `eda.context` and `eda.run(mode="inspect")` / `design_manifest`.
+- Preserve user-owned GUI sessions on active displays; target only the resolved `connection_id` and `workspace` from `eda.context` or `refs`.
+- Keep private project paths, geometries, credentials, and host-specific details out of shared skills and public configs.
