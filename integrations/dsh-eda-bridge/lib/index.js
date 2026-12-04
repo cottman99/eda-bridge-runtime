@@ -56,7 +56,7 @@ async function discoverLocalServer(statePath, runtimeHome) {
 }
 
 async function startManagedRuntime(config = {}, timeoutMs = 15000) {
-  const args = ["-m", "eda_bridge_runtime.cli", "serve", "--port", "0", "--sync-interval", String(config.syncInterval ?? 1.5)];
+  const args = ["-m", "eda_bridge_runtime.cli", "serve", "--port", "0", "--sync-interval", String(config.syncInterval ?? 0.4)];
   if (config.registryPath) args.push("--registry", config.registryPath);
   const env = { ...process.env };
   const pyPath = resolveDefaultPythonPath(config);
