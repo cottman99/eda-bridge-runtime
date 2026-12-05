@@ -31,7 +31,13 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="eda-runtime")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("doctor")
+    doctor = sub.add_parser("doctor")
+    doctor.add_argument("--registry", type=Path)
+    doctor.add_argument(
+        "--probe",
+        action="store_true",
+        help="Actively probe all registered nodes in parallel during doctor.",
+    )
     resources = sub.add_parser("resources")
     resource_sub = resources.add_subparsers(dest="resource_command", required=True)
     resource_sub.add_parser("status")
@@ -61,6 +67,9 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     codex_install.add_argument("--approve-mutations", action="store_true")
+    codex_install.add_argument("--surface", choices=("legacy", "vnext"), default="legacy")
+    codex_install.add_argument("--url", dest="mcp_url")
+    codex_install.add_argument("--bearer-token-env-var")
     codex_install.add_argument("--keep-name", action="append", dest="keep_names")
     pi_profile = agent_profile_sub.add_parser("pi")
     pi_profile_sub = pi_profile.add_subparsers(dest="pi_profile_command", required=True)
@@ -113,6 +122,38 @@ def _parser() -> argparse.ArgumentParser:
     mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_sub.add_parser("serve")
     mcp_serve.add_argument("--registry", type=Path)
+    mcp_serve.add_argument(
+        "--surface",
+        choices=("vnext", "legacy"),
+        default="legacy",
+        help="MCP tool surface: vnext (4 minimal primitives) or legacy (12 tools).",
+    )
+    serve = sub.add_parser("serve")
+    serve.add_argument("--registry", type=Path)
+    serve.add_argument("--port", type=int, default=18765)
+    serve.add_argument("--token")
+    serve.add_argument("--sync-interval", type=float, default=0.4)
+    ui_cmd = sub.add_parser(
+        "ui",
+        help="Open the built-in local EDA Environment Center web UI.",
+    )
+    ui_cmd.add_argument("--registry", type=Path)
+    ui_cmd.add_argument("--port", type=int, default=18765)
+    ui_cmd.add_argument("--no-open", action="store_true")
+    connect = sub.add_parser(
+        "connect",
+        help="Auto-discover and zero-dep SSH provision local or remote EDA hosts.",
+    )
+    connect.add_argument("--registry", type=Path)
+    connect_target = connect.add_mutually_exclusive_group(required=True)
+    connect_target.add_argument(
+        "--local", action="store_true", help="Connect locally installed ADS/AEDT."
+    )
+    connect_target.add_argument("--ssh", metavar="HOST", help="SSH host (e.g. user@eda-server).")
+    connect.add_argument("--remote-dir", default="~/.eda-bridge-vnext")
+    connect.add_argument("--ssh-option", action="append", default=[])
+    connect.add_argument("--prefix", help="Optional connection_id prefix.")
+    connect.add_argument("--no-verify", action="store_true")
     hook = sub.add_parser("hook")
     hook_sub = hook.add_subparsers(dest="hook_command", required=True)
     for phase in ("codex-pre-tool-use", "codex-post-tool-use"):
@@ -179,6 +220,47 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in {"mcp", "hook"}:
         _configure_protocol_stdio()
     if args.command == "doctor":
+        import urllib.request
+
+        from .connections import runtime_home
+        from .local_api import default_server_state_path
+        from .provisioner import _locate_package_root
+        from .vnext_core import VNextControlPlane
+
+        home = runtime_home()
+        registry = ConnectionRegistry(args.registry)
+        sym_dir = home / "symbol-indexes"
+        sym_count = len(list(sym_dir.glob("sym-*.sqlite3"))) if sym_dir.is_dir() else 0
+
+        sp = default_server_state_path()
+        server_diag: dict[str, object] = {"running": False, "state_path": str(sp)}
+        if sp.is_file():
+            try:
+                sinfo = json.loads(sp.read_text(encoding="utf-8"))
+                api_url = str(sinfo.get("api_url") or "").rstrip("/")
+                tok = str(sinfo.get("token") or "")
+                if api_url:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(f"{api_url}/v1/health", timeout=2.0) as resp:
+                        if resp.status == 200:
+                            server_diag = {
+                                "running": True,
+                                "api_url": api_url,
+                                "ui_url": f"{api_url}/ui?token={tok}" if tok else None,
+                                "pid": sinfo.get("pid"),
+                            }
+            except Exception:
+                server_diag["stale_state"] = True
+
+        control = VNextControlPlane(registry=registry)
+        try:
+            topo = control.topology(refresh=bool(getattr(args, "probe", False)))
+            mem_count = len(control.memory.list_recent(limit=500))
+        finally:
+            control.close()
+
+        ads_pkg = _locate_package_root("ads_agent_bridge")
+        ansys_pkg = _locate_package_root("ansysem_agent_bridge")
         print(
             json.dumps(
                 {
@@ -186,7 +268,18 @@ def main(argv: list[str] | None = None) -> int:
                     "runtime": RuntimeFacts(__version__).to_dict(),
                     "actor": ActorIdentity.detect().to_dict(),
                     "protocols": {"request": 1, "context": [1, 2], "handshake": 1},
+                    "package_path": str(Path(__file__).resolve()),
+                    "runtime_home": str(home),
+                    "bridges": {
+                        "ads_agent_bridge": str(ads_pkg) if ads_pkg else None,
+                        "ansysem_agent_bridge": str(ansys_pkg) if ansys_pkg else None,
+                    },
+                    "server": server_diag,
+                    "topology": topo,
+                    "symbol_indexes": {"cache_dir": str(sym_dir), "count": sym_count},
+                    "verified_memory_count": mem_count,
                 },
+                ensure_ascii=False,
                 indent=2,
             )
         )
@@ -200,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
             keep_names=set(args.keep_names) if args.keep_names else None,
             runtime_command=args.runtime_command,
             approve_mutations=args.approve_mutations,
+            surface=args.surface,
+            mcp_url=args.mcp_url,
+            bearer_token_env_var=args.bearer_token_env_var,
         )
         print(
             json.dumps(
@@ -207,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                     "status": "installed",
                     "agent": "codex",
                     "profile": args.profile_name,
+                    "surface": args.surface,
                     "path": str(output),
                     "enabled_skills": enabled,
                     "disabled_skills": disabled,
@@ -271,6 +368,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "ready", "connection": spec.to_dict()}, indent=2))
         return 0
     if args.command == "mcp" and args.mcp_command == "serve":
+        if getattr(args, "surface", "legacy") == "vnext":
+            from .vnext_core import serve_vnext_stdio
+
+            serve_vnext_stdio(registry=ConnectionRegistry(args.registry))
+            return 0
         from .agent_audit import default_agent_audit_path
         from .mcp_server import serve_mcp
 
@@ -278,6 +380,81 @@ def main(argv: list[str] | None = None) -> int:
             registry=ConnectionRegistry(args.registry),
             audit_database=default_agent_audit_path(),
         )
+        return 0
+    if args.command == "serve":
+        from .local_api import run_vnext_server
+
+        run_vnext_server(
+            registry=ConnectionRegistry(args.registry),
+            port=args.port,
+            token=args.token,
+            sync_interval_seconds=args.sync_interval,
+        )
+        return 0
+    if args.command == "ui":
+        import urllib.request
+        import webbrowser
+
+        from .clipboard import write_local_clipboard
+        from .local_api import VNextHTTPServer, default_server_state_path
+        from .vnext_core import VNextControlPlane
+
+        state_path = default_server_state_path()
+        url = None
+        if state_path.is_file():
+            try:
+                info = json.loads(state_path.read_text(encoding="utf-8"))
+                api_url = str(info.get("api_url") or "").rstrip("/")
+                tok = str(info.get("token") or "")
+                if api_url and tok:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(f"{api_url}/v1/health", timeout=2.0) as resp:
+                        if resp.status == 200:
+                            url = f"{api_url}/ui?token={tok}"
+            except Exception:
+                url = None
+        if url:
+            print(json.dumps({"status": "running", "ui_url": url}, ensure_ascii=False))
+            if not args.no_open:
+                webbrowser.open(url)
+            return 0
+        control = VNextControlPlane(
+            registry=ConnectionRegistry(args.registry), clipboard_writer=write_local_clipboard
+        )
+        server = VNextHTTPServer(
+            control, port=args.port, sync_interval_seconds=0.4, auto_clipboard=True
+        )
+        try:
+            info = server.start(write_state=True)
+            url = f"{info['api_url']}/ui?token={info['token']}"
+            print(json.dumps({"status": "started", "ui_url": url}, ensure_ascii=False), flush=True)
+            if not args.no_open:
+                webbrowser.open(url)
+            while True:
+                import time
+
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            server.stop()
+            control.close()
+    if args.command == "connect":
+        from .provisioner import connect_local_targets, provision_ssh_host
+
+        registry = ConnectionRegistry(args.registry)
+        if args.local:
+            result = connect_local_targets(registry)
+        else:
+            result = provision_ssh_host(
+                args.ssh,
+                registry=registry,
+                remote_dir=args.remote_dir,
+                ssh_options=tuple(args.ssh_option),
+                verify=not args.no_verify,
+                connection_prefix=args.prefix,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "hook":
         from .agent_audit import record_codex_hook

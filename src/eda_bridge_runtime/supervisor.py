@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from .cancellation import cancellation_scope
+from .cancellation import cancellation_scope, progress_scope
 from .errors import error_facts
 from .jobs import JobStore
 from .protocol import RequestEnvelope, ResponseEnvelope
@@ -62,7 +62,14 @@ def run_job_worker(
     store.transition(job_id, "running", {"event": "worker.started", "pid": os.getpid()})
     request = store.request(job_id)
     try:
-        with cancellation_scope(lambda: store.cancellation_requested(job_id)):
+        with (
+            cancellation_scope(lambda: store.cancellation_requested(job_id)),
+            progress_scope(
+                lambda info: store.record_event(
+                    job_id, {"event": "job.progress", "progress": dict(info)}
+                )
+            ),
+        ):
             response = handler(request)
     except Exception as exc:
         facts = error_facts(exc)
@@ -72,6 +79,16 @@ def run_job_worker(
             status="uncertain" if facts.get("execution_uncertain") else "failed",
             error=facts,
         )
-    terminal = response.status if response.status in {"passed", "uncertain"} else "failed"
+    if response.status == "passed":
+        terminal = "passed"
+    elif response.status == "uncertain":
+        terminal = "uncertain"
+    elif (response.error or {}).get("code") == "cancelled" or (
+        not (response.error or {}).get("execution_uncertain")
+        and store.cancellation_requested(job_id)
+    ):
+        terminal = "cancelled"
+    else:
+        terminal = "failed"
     store.transition(job_id, terminal, response.to_dict())
     return response

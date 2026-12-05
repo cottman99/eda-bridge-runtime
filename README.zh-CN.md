@@ -12,9 +12,16 @@
 
 ![一个工程请求到达本机或远程 EDA，并返回经过验证的结果](docs/assets/readme/runtime-engineer-workflow-v3.png)
 
+## vNext 新特性（`0.3.0a1`）
+
+- **指哪打哪短句柄（`[@eda:S1 ...]`）**：在本地或远程 Keysight ADS / Ansys AEDT 窗口框选器件并写一句备注，按 `Enter`（复制本条）、`+ 暂存` 或 `Ctrl+Enter`（整批复制），即可自动同步到本机剪贴板（支持跨机器/跨软件混采，且启动时绝不劫持现有剪贴板）。
+- **全 Agent 支持 + DeepSeek Harness 深度融合**：复制出的 `[@eda:S1 ...]` 可直接贴入 **Codex**、**Antigravity**、**Pi** 或任意 MCP 客户端（自带 50 条历史环形缓冲区与跨进程实时重载，随时通过 `eda.context(refs=[...])` 回查），也可在 **DeepSeek Harness** 侧栏中一键点击 `Sn` 芯片复制引用。
+- **5 工具 vNext MCP 与多版本调度**：提供 `eda.context`、`eda.docs`、`eda.inspect`、`eda.run`（`live_patch` 原地/分支可撤回微调、`copy_solve` 隔离副本长仿真看门狗）和 `eda.job`，统一路由本机与 SSH 多机器、多版本节点。
+- **默认本地安全边界**：控制面仅绑定 `127.0.0.1`、不隐式保存用户工程、修改默认可撤回、长仿真默认隔离运行。
+
 ## 通过同一执行路径使用 ADS 和 Ansys 官方 API
 
-Runtime 0.2.0a1 统一管理目标占用、重试、取消和结果回读。两个 Bridge 可以分别选装；缺少 Markdown 或经验资料时，官方 Python 执行仍然可用。
+Runtime 0.3.0a1 统一管理目标占用、重试、取消和结果回读。两个 Bridge 可以分别选装；缺少 Markdown 或经验资料时，官方 Python 执行仍然可用。
 
 [10 月版本验收](https://github.com/cottman99/eda-bridge-runtime/blob/v0.2.0a1/docs/VALIDATION_2026-10-23_NATIVE_CORE.md) · [执行方式与迁移](docs/NATIVE_EXECUTION.md)。下方电路、求解和耗时示例保留各自标注日期的历史验收结果。
 
@@ -122,7 +129,7 @@ Runtime 成功的受治理原生批处理中位数为 2.379 秒，但 Agent 使�
 在 Agent 所在的电脑安装 Runtime：
 
 ```console
-python -m pip install "eda-bridge-runtime==0.2.0a1"
+python -m pip install "eda-bridge-runtime==0.3.0a1"
 eda-runtime doctor
 ```
 
