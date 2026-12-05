@@ -218,34 +218,43 @@ class LocalAPIServer:
                 extra_headers: dict[str, str] | None = None,
             ) -> None:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(status)
-                self._add_cors()
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                for key, val in (extra_headers or {}).items():
-                    self.send_header(key, val)
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(status)
+                    self._add_cors()
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    for key, val in (extra_headers or {}).items():
+                        self.send_header(key, val)
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    return
 
             def _send_empty(
                 self, status: int, *, extra_headers: dict[str, str] | None = None
             ) -> None:
-                self.send_response(status)
-                self._add_cors()
-                self.send_header("Content-Length", "0")
-                for key, val in (extra_headers or {}).items():
-                    self.send_header(key, val)
-                self.end_headers()
+                try:
+                    self.send_response(status)
+                    self._add_cors()
+                    self.send_header("Content-Length", "0")
+                    for key, val in (extra_headers or {}).items():
+                        self.send_header(key, val)
+                    self.end_headers()
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    return
 
             def _send_html(self, status: int, html: str) -> None:
                 body = html.encode("utf-8")
-                self.send_response(status)
-                self._add_cors()
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(status)
+                    self._add_cors()
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    return
 
             def _is_authorized(self, query: dict[str, list[str]]) -> bool:
                 auth = self.headers.get("Authorization") or ""

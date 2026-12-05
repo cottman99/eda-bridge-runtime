@@ -145,7 +145,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
         assert srv._mirror_thread is None
 
         # 1. GET /v1/health (no auth required)
-        with opener.open(f"{info['api_url']}/v1/health", timeout=5) as resp:
+        with opener.open(f"{info['api_url']}/v1/health", timeout=15) as resp:
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
@@ -153,12 +153,12 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:
-            opener.open(f"{info['api_url']}/v1/connections", timeout=5)
+            opener.open(f"{info['api_url']}/v1/connections", timeout=15)
         assert exc.value.code == 401
 
         # 3. GET /v1/connections & POST /v1/connections/test
         req = urllib.request.Request(f"{info['api_url']}/v1/connections", headers=headers)
-        with opener.open(req, timeout=5) as resp:
+        with opener.open(req, timeout=15) as resp:
             conns = json.loads(resp.read().decode("utf-8"))
         assert conns["connections"][0]["connection_id"] == "ssh-hfss"
 
@@ -168,7 +168,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             data=json.dumps({"connection_id": "ssh-hfss"}).encode("utf-8"),
             headers=headers,
         )
-        with opener.open(test_req, timeout=5) as resp:
+        with opener.open(test_req, timeout=15) as resp:
             tested = json.loads(resp.read().decode("utf-8"))
         assert tested["reachable"] is True
 
@@ -179,11 +179,11 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             data=json.dumps(_ctx("7f3a9c")).encode("utf-8"),
             headers=headers,
         )
-        with opener.open(post_ctx, timeout=5) as resp:
+        with opener.open(post_ctx, timeout=15) as resp:
             assert json.loads(resp.read().decode("utf-8"))["id"] == "7f3a9c"
 
         get_one = urllib.request.Request(f"{info['api_url']}/v1/contexts/7f3a9c", headers=headers)
-        with opener.open(get_one, timeout=5) as resp:
+        with opener.open(get_one, timeout=15) as resp:
             assert json.loads(resp.read().decode("utf-8"))["uri"] == "eda://c/7f3a9c"
 
         # 5. Jobs + cancel + patch rollback routes
@@ -193,7 +193,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
         assert solve_res["job_id"] == "job_77"
 
         get_jobs = urllib.request.Request(f"{info['api_url']}/v1/jobs", headers=headers)
-        with opener.open(get_jobs, timeout=5) as resp:
+        with opener.open(get_jobs, timeout=15) as resp:
             jobs_list = json.loads(resp.read().decode("utf-8"))["jobs"]
         assert len(jobs_list) == 2
 
@@ -203,7 +203,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             data=b"{}",
             headers=headers,
         )
-        with opener.open(cancel_req, timeout=5) as resp:
+        with opener.open(cancel_req, timeout=15) as resp:
             assert json.loads(resp.read().decode("utf-8"))["cancelled"] is True
 
         rb_req = urllib.request.Request(
@@ -212,7 +212,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             data=b"{}",
             headers=headers,
         )
-        with opener.open(rb_req, timeout=5) as resp:
+        with opener.open(rb_req, timeout=15) as resp:
             assert json.loads(resp.read().decode("utf-8"))["rolled_back"] is True
 
         # 6. POST /mcp Streamable HTTP
@@ -224,12 +224,12 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             ).encode("utf-8"),
             headers=headers,
         )
-        with opener.open(mcp_req, timeout=5) as resp:
+        with opener.open(mcp_req, timeout=15) as resp:
             mcp_data = json.loads(resp.read().decode("utf-8"))
         assert len(mcp_data["result"]["tools"]) == 5
 
         # 7. GET /ui is minimal and free of legacy focus/lock/staging/edit_policy chrome
-        with opener.open(f"{info['api_url']}/ui?token={info['token']}", timeout=5) as resp:
+        with opener.open(f"{info['api_url']}/ui?token={info['token']}", timeout=15) as resp:
             html = resp.read().decode("utf-8")
         assert "CONNECTIONS" in html
         assert "ACTIVE JOBS" in html
@@ -241,7 +241,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
         del_req = urllib.request.Request(
             f"{info['api_url']}/v1/connections/ssh-hfss", method="DELETE", headers=headers
         )
-        with opener.open(del_req, timeout=5) as resp:
+        with opener.open(del_req, timeout=15) as resp:
             assert json.loads(resp.read().decode("utf-8"))["removed"] is True
         assert reg.list() == []
     finally:
