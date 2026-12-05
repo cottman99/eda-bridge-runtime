@@ -4,7 +4,7 @@
   <img src="plugins/eda-bridge-runtime/assets/logo.png" width="150" alt="EDA Bridge Runtime logo">
 </p>
 
-<p align="center"><strong>Ask naturally. Reach the right EDA. Keep the work recoverable and verifiable.</strong></p>
+<p align="center"><strong>Point in your EDA window. Ask naturally. Keep every edit reversible and every simulation verifiable.</strong></p>
 
 <p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
@@ -14,69 +14,83 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/cottman99/eda-bridge-runtime"></a>
 </p>
 
-**EDA Bridge Runtime** is an open-source **Model Context Protocol (MCP) server** and local/SSH control plane that connects AI agents (**Codex**, **Antigravity**, **Claude Code**, **Cursor**, **Pi**, and **DeepSeek Harness**) to **Keysight ADS** (DE, DDS, Momentum) and **Ansys Electronics Desktop (AEDT)** (HFSS, HFSS 3D Layout, PyAEDT, PyEDB) on **Windows and Linux**. It gives engineers visual **Point-and-Ask** `[@eda:Sn ...]` handles, strict target routing, transaction/branch rollback, isolated copy simulation, and durable job recovery without exposing private PDKs, customer schematics, or raw vendor documentation outside the EDA host.
+**EDA Bridge Runtime** is an open-source **Model Context Protocol (MCP) server** and local/SSH control plane connecting AI coding agents (**Codex**, **Antigravity**, **Claude Code**, **Cursor**, **Pi**, and **DeepSeek Harness**) to **Keysight ADS** (DE, DDS, Momentum) and **Ansys Electronics Desktop (AEDT)** (HFSS, HFSS 3D Layout, PyAEDT, PyEDB) on **Windows and Linux**. Engineers select circuit or layout objects visually with compact `[@eda:Sn ...]` handles, apply undoable live tweaks or isolated sibling-copy simulations, and keep all private PDKs and vendor documentation strictly on the EDA host.
 
 ![One engineering request reaches local or remote EDA work and returns a verified result](docs/assets/readme/runtime-engineer-workflow-v3.png)
 
 ---
 
-## System Architecture (`v0.3.0a1` vNext)
+## Live Showcase: Point-and-Ask in Action
 
-EDA Bridge Runtime splits **AI interaction** (compact `5-tool` MCP + HTTP/SSE + local Web UI) from **vendor execution** (local or SSH-attached vendor Bridges running version-matched official Python).
+### 1. Select Visually & Annotate in One Keystroke (`Enter` / `+ Stage` / `Ctrl+Enter`)
 
-![EDA Bridge Runtime v0.3.0a1 5-tool MCP control plane architecture](docs/assets/readme/vnext-architecture.png)
+Select components or ports right inside **Keysight ADS** or **Ansys AEDT**, type a short instruction in the pop-up bar, and press `Enter` (copy handle `[@eda:S2 ...]`), `+ 暂存 / Stage` (queue up to 50 items across tools and SSH servers), or `Ctrl+Enter` (copy the full batch). Over SSH, staged handles sync automatically to your laptop clipboard.
 
-### The 5-Tool vNext MCP Surface
+![Real ADS schematic with the Point-and-Ask annotation popover queuing S1 and S2](docs/assets/readme/showcase-ads-popover.png)
 
-| MCP Tool | Purpose | Safety Guarantee |
-| --- | --- | --- |
-| `eda.context` | Resolve `[@eda:Sn]` handles or `EDA_CONTEXT:v2:`, inspect focus/locks, and surface decoded live `design_manifest` | Read-only; never guesses an unverified foreground window |
-| `eda.docs` | Query version-matched vendor Python/AEL/PyAEDT/PyEDB APIs, indexed `helpers.py`, and job-verified memory snippets | Offline local doc index; stays private on the EDA host |
-| `eda.inspect` | Run bounded live geometry, hierarchy, setup, sweep, and port probes | Strictly read-only; zero file writes |
-| `eda.run` | Execute `live_patch` (reversible transaction/branch edit) or `copy_solve` (isolated sibling simulation) | Never implicitly saves user files; enforces idempotency keys |
-| `eda.job` | Poll solver progress, read durable receipts, recover after disconnect, or cancel long solves cleanly | Loopback-only control plane (`127.0.0.1`); survives client disconnects |
+### 2. Paste Compact `[@eda:Sn ...]` Handles & Review Every Edit Before Saving
+
+No more pasting 20-line JSON blocks. Drop `[@eda:S1 ...]` or `[@eda:S2 ...]` into **Codex**, **Antigravity**, **Claude Code**, **Cursor**, or **DeepSeek Harness**. Live edits run inside the open session without saving to disk and give you explicit **Accept** or **Revert Unsaved** controls:
+
+![DeepSeek Harness native EDA plugin showing clickable Sn chips, live patch readback table, and Accept/Revert review bar](docs/assets/readme/showcase-dsh-workflow.png)
+
+> **What a typical turn looks like:**
+> ```text
+> You:  Compare [@eda:S1 Demo_Amp:R1,L_match] in ADS with [@eda:S2 Demo_Via:Port1] in HFSS,
+>       and sweep L_match from 1.2 nH to 1.8 nH on a protected copy.
+> Agent: Inspects both live designs read-only → clones ADS workspace to sibling folder →
+>        runs AC sweep → verifies 31 finite frequency rows & opens native DDS plot.
+> ```
+
+### 3. Monitor Local + SSH EDA Hosts in the Environment Center Web UI (`eda-runtime ui`)
+
+Run `eda-runtime ui` to inspect online workstations and remote SSH clusters, lock/focus a specific ADS or AEDT version when multiple releases are installed, view queued `Sn` handles, and check recent job status on `127.0.0.1`:
+
+![Real Environment Center Web UI showing local workstation, SSH cluster rf-cluster-01, staged queue, and passed job](docs/assets/readme/showcase-web-ui.png)
+
+### 4. Real Native Software Outputs (Unmodified Application Captures)
+
+| Editable ADS Data Display (`DDS`) | Editable HFSS S-Parameter Report |
+| --- | --- |
+| ![Native ADS Data Display from the public acceptance](docs/assets/readme/ads-native-dds.png) | ![Native AEDT S-parameter Report from the public acceptance](docs/assets/readme/ansys-native-s-parameters.png) |
+
+| Inspectable AEDT Stackup & Ports Window | System Architecture (`v0.3.0a1`) |
+| --- | --- |
+| ![Native AEDT model window with project tree, layout and stackup](docs/assets/readme/ansys-native-layout-stackup.png) | ![EDA Bridge Runtime 5-tool MCP control plane across local and SSH workstations](docs/assets/readme/vnext-architecture.png) |
 
 ---
 
-## Point-and-Ask Interface & Workflow
+## 3-Minute Quick Start
 
-Select any circuit component, net, layout port, setup, or sweep inside **Keysight ADS** or **Ansys AEDT**, add a short note in the pre-warmed keyboard popover, and paste the compact `[@eda:Sn ...]` token straight into your Agent chat.
+Choose whichever topology matches your desk setup:
 
-![Four-step Point-and-Ask workflow from visual selection to verified execution](docs/assets/readme/vnext-point-and-ask-flow.png)
-
-- **Keystroke staging**: Press `Enter` (copy single handle), `+ Stage` (queue silently into the 50-item persistent `StagingStore` ring), or `Ctrl+Enter` (copy the entire batch).
-- **Anti-hijack SSH clipboard sync**: When connected over SSH, newly staged handles sync automatically to your local clipboard without overwriting whatever was on your clipboard at startup.
-- **Native DeepSeek Harness Dock (`@eda-bridge-runtime/dsh-eda-bridge`)**: Renders live click-to-copy `Sn` chips above the composer plus a staging drawer, node connection wizard, and diff preview card.
-- **Environment Center Web UI (`eda-runtime ui`)**: Opens the loopback web console to manage local/SSH nodes, monitor running EM/circuit jobs, and inspect staged `Sn` handles.
-
-### Context Formats: `[@eda:Sn ...]` vs. Legacy `EDA_CONTEXT:v2:`
-
-| Dimension | `[@eda:Sn ...]` Inline Handle (`v0.3.0a1`) | Legacy `EDA_CONTEXT:v2:` Paste Block |
-| --- | --- | --- |
-| Token & visual footprint | Single short handle (`[@eda:S1 R1 (ADS)]`) backed by persistent 50-item ring | ~20-line human-readable JSON envelope + checksum |
-| Cross-tool / cross-node mixing | Mix ADS and AEDT selections across local and SSH hosts in one batch | Single snapshot per copy |
-| Multi-process coherence | File-backed mtime/digest reload syncs across CLI, MCP server, and DSH | Self-contained payload |
-| Backward compatibility | Resolved via `eda.context(refs=["S1"])` | Still 100% accepted by `eda.context` |
-
----
-
-## Quick Start (10 Seconds)
-
-### 1. Install on the Agent Host
+### Scenario A — Single Machine (AI Client + ADS/AEDT on the Same PC)
 
 ```console
-python -m pip install "eda-bridge-runtime==0.3.0a1"
+# 1. Install Runtime + whichever vendor Bridge(s) you use (--include-deps keeps eda-runtime on PATH)
+pipx install --include-deps ads-agent-bridge
+# and/or:
+pipx install --include-deps ansysem-agent-bridge
+
+# 2. Auto-discover local ADS/AEDT installations and register them
+eda-runtime connect --local
 eda-runtime doctor
 ```
 
-Install the vendor Bridge(s) on each EDA workstation or server (installing a Bridge also brings its compatible Runtime dependency):
+### Scenario B — Laptop AI Client + Remote Linux EDA Server (SSH)
 
-- **Keysight ADS (DE / DDS / Momentum)**: [ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) (`pipx install ads-agent-bridge`)
-- **Ansys Electronics Desktop (HFSS / 3D Layout / PyEDB)**: [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) (`pipx install ansysem-agent-bridge`)
+1. **On the remote Linux EDA server**, install the vendor Bridge (`pipx install ads-agent-bridge` and/or `ansysem-agent-bridge`) and run `ads-agent setup` / `ansysem-agent setup`.
+2. **On your laptop**, install Runtime and provision the SSH server in one command (uses key-based SSH; no manual daemon scripts needed):
 
-### 2. Connect Your AI Client (Copy-Ready MCP Config)
+```console
+python -m pip install "eda-bridge-runtime==0.3.0a1"
+eda-runtime connect --ssh user@eda-server
+eda-runtime ui   # Optional: opens the Web Console & keeps SSH clipboard sync active
+```
 
-Add the vNext MCP server to **Antigravity**, **Claude Code**, **Cursor**, or any standard MCP client (`mcpServers`):
+### Connect Your AI Client
+
+- **Antigravity / Claude Code / Cursor / Any MCP Client** — add to `mcpServers` (the client automatically spawns MCP over stdio; you do **not** need `eda-runtime serve` running first unless you want SSH clipboard sync or the Web UI):
 
 ```json
 {
@@ -89,52 +103,40 @@ Add the vNext MCP server to **Antigravity**, **Claude Code**, **Cursor**, or any
 }
 ```
 
-Or generate/install isolated client integrations directly from the CLI:
+- **Codex** — install the isolated vNext profile in one command:
 
 ```console
-# Codex isolated profile (vNext 5-tool MCP + skill)
 eda-runtime agent-profile codex install --surface vnext
-
-# Pi Agent extension
-eda-runtime agent-profile pi install --help
-
-# Local loopback API daemon & Environment Center Web UI (port auto-selected if --port 0)
-eda-runtime serve --port 0
-eda-runtime ui
 ```
 
+- **DeepSeek Harness (In-Repo Native Plugin)** — the `Sn` chip bar and patch review card live directly in this repository at [`integrations/dsh-eda-bridge/`](integrations/dsh-eda-bridge/) (see [`cordis.patch.example.yml`](integrations/dsh-eda-bridge/cordis.patch.example.yml); it is private to this repo and not published to npm). Run `eda-runtime serve --port 0` in the background when using the HTTP/SSE dock.
+- **Pi Agent** — inspect profile setup via `eda-runtime agent-profile pi install --help`.
+
 ---
 
-## Support Matrix
+## Support Matrix & 5-Tool MCP Surface
 
-| Category | Supported Targets & Capabilities | Notes |
+| What AI Calls | What It Does | Guardrail |
 | --- | --- | --- |
-| **EDA Simulators** | Keysight ADS 2025+ (2024.2 Preview; DE, DDS, Momentum) · Ansys AEDT 2026 R1 (HFSS, HFSS 3D Layout, PyAEDT, PyEDB) | Uses official installed Python/APIs; does not ship proprietary vendor code |
-| **AI Agent Clients** | Codex · Antigravity · Claude Code · Cursor · Pi Agent · DeepSeek Harness (`@eda-bridge-runtime/dsh-eda-bridge`) | Standard MCP stdio (`--surface vnext`), loopback HTTP/SSE, and native DSH plugin |
-| **Deployment Topologies** | Single workstation (`local`) · Multi-node workstation + Linux SSH EDA server (`ssh` + auto-provisioning) | Same safety, audit, and `Sn` staging path across both topologies |
-| **Operating Systems** | Windows 10/11 · Linux (with X11/Xvfb GTK3 or Tk selection popovers) | Loopback `127.0.0.1` binding only |
+| `eda.context` | Resolves `[@eda:Sn ...]` handles or legacy `EDA_CONTEXT:v2:` text and returns live project focus & structure | Read-only; never guesses an unbound window |
+| `eda.docs` | Searches local version-matched official ADS/AEDT APIs and verified recipes | Runs locally on the EDA host; private docs never upload |
+| `eda.inspect` | Reads component values, stackup layers, ports, setups, and sweep definitions | Strictly read-only; zero disk writes |
+| `eda.run` | Applies an in-place reversible tweak (`live_patch`) or runs a simulation on a sibling copy (`copy_solve`) | Never implicitly saves user files; retries never duplicate objects |
+| `eda.job` | Polls EM/circuit solve progress, resumes after disconnects, or cancels long runs cleanly | Survives laptop sleep or MCP client restarts |
+
+| Platform Support | Coverage |
+| --- | --- |
+| **Keysight ADS** | ADS 2025+ stable · ADS 2024 Update 2 preview (DE schematic/layout, DDS, Momentum) — [ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) |
+| **Ansys AEDT** | AEDT 2026 R1 verified (HFSS, HFSS 3D Layout, PyAEDT, PyEDB) — [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) |
+| **OS & Transport** | Windows 10/11 & Linux (local workstation or passwordless SSH) |
 
 ---
 
-## Real Native EDA Results (Public Acceptance)
+## Verified Performance Baselines
 
-These captures come from real ADS and AEDT application windows run on public synthetic testbenches (not mockups or Python replots).
+> **Scope note:** All metrics below are dated, bounded engineering measurements on disposable synthetic testbenches ([public-readme-data-v1.json](evals/public-readme-data-v1.json)), not statistical vendor rankings.
 
-| Editable ADS result | Editable HFSS result |
-| --- | --- |
-| ![Native ADS Data Display from the public acceptance](docs/assets/readme/ads-native-dds.png) | ![Native AEDT S-parameter Report from the public acceptance](docs/assets/readme/ansys-native-s-parameters.png) |
-
-| Model state you can inspect | Recoverable Runtime execution route |
-| --- | --- |
-| ![Native AEDT model window with project tree, layout and stackup](docs/assets/readme/ansys-native-layout-stackup.png) | ![One natural-language request becomes one recoverable EDA plan and returns fresh evidence](docs/assets/readme/runtime-user-flow.png) |
-
----
-
-## Observed Performance & Benchmarks
-
-> **Scope note:** All numbers below are dated, bounded engineering baselines on disposable synthetic projects (`evals/public-readme-data-v1.json`), not statistical vendor rankings.
-
-### Supervised Live-Edit Latency (No Restart, Patch-Local Rollback)
+### Supervised Live-Edit Latency (Bound Open Session, Instant Undo)
 
 ![Observed supervised live-edit latency in ADS and AEDT](docs/assets/readme/supervised-live-edit-latency.png)
 
@@ -149,8 +151,8 @@ These captures come from real ADS and AEDT application windows run on public syn
 
 ![Complete ADS and HFSS workflow time split between the Agent and the actual Bridge plus EDA work](docs/assets/readme/runtime-complete-workflow-time.png)
 
-- **ADS circuit → data → two-page DDS** (from empty workspace, 6 instances, 31 finite rows, freshly reopened rectangular/polar DDS): Codex **40.594 s** wall (**5.157 s** Bridge + EDA) · Pi **36.953 s** wall (**5.157 s** Bridge + EDA).
-- **HFSS 3D Layout → solve → native report** (from empty project, 3 layers, 2 ports, 5 frequencies 1–5 GHz, freshly reopened report): Codex **242.657 s** wall (**209.360 s** Bridge + EDA) · Pi **229.328 s** wall (**202.641 s** Bridge + EDA).
+- **ADS circuit → data → two-page DDS** (6-instance circuit from empty workspace, 31 finite rows, freshly reopened rectangular & polar DDS): Codex **40.594 s** wall (**5.157 s** Bridge + EDA) · Pi **36.953 s** wall (**5.157 s** Bridge + EDA).
+- **HFSS 3D Layout → solve → native report** (3-layer 2-port trace from empty project, 5 frequencies 1–5 GHz, freshly reopened report): Codex **242.657 s** wall (**209.360 s** Bridge + EDA) · Pi **229.328 s** wall (**202.641 s** Bridge + EDA).
 
 | Journey | Codex wall / Bridge + EDA | Pi wall / Bridge + EDA |
 | --- | ---: | ---: |
@@ -159,57 +161,39 @@ These captures come from real ADS and AEDT application windows run on public syn
 
 ![Codex and Pi Agent wall time across six bounded repeated EDA tests](docs/assets/readme/codex-pi-bounded-tests.png)
 
-- See the [bounded benchmark summary](evals/BASELINE_2026-08-30_CODEX_PI_SUMMARY.md), [machine-readable chart data](evals/public-readme-data-v1.json), and [chart generator](scripts/render_public_readme_charts.py).
-- A separate 2026-09-01 ADS 2027 comparison tested Runtime MCP + Skills against the official ADS MCP across 3 trials/case: Runtime passed **22/24** overall and **18/18** knowledge runs (`2.379 s` governed native program median), vs **18/24** overall and **6/6** headless AC execution runs for the official surface. See the [audited comparison](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/BENCHMARK_ADS2027_HEADLESS_AC.md).
-
----
-
-## Safety & Privacy Guarantees
-
-- **Loopback-only & host-private**: Services bind strictly to `127.0.0.1` (cross-machine links go over user-authenticated SSH). PDKs, customer schematics, `.aedt`/`.aedb` bundles, and local vendor docs stay on the EDA host.
-- **No implicit save on user projects**: Supervised live edits verify readback and leave saving or reverting explicit (`undo` / `revert_design` / `branch_name` rollback).
-- **Isolated solver sandboxes**: `copy_solve` clones projects/inputs to sibling workspaces so EM and circuit sweeps never overwrite original designs.
-- **Durable jobs & idempotent retries**: Long solves emit receipts before execution, survive client disconnects, stream live progress in `eda.job`, and never duplicate mutations on retry.
-- **No credential leakage in handles or ledger**: `[@eda:Sn]` handles and `EDA_CONTEXT:v2:` tokens hold only locators and content fingerprints; append-only ledgers store bounded metadata rather than raw chat transcripts.
+- Full method & interpretation boundary: [2026-08-30 Codex & Pi Summary](evals/BASELINE_2026-08-30_CODEX_PI_SUMMARY.md) · [Chart generator](scripts/render_public_readme_charts.py).
+- In a separate 2026-09-01 ADS 2027 comparison, Runtime MCP + Skills passed **22/24** overall (**18/18** knowledge runs; `2.379 s` governed native program median), vs **18/24** overall (**6/6** headless AC execution runs) for the official ADS MCP ([audited benchmark details](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/BENCHMARK_ADS2027_HEADLESS_AC.md)).
 
 ---
 
 ## Frequently Asked Questions (FAQ)
 
 <details>
-<summary><strong>1. Which AI agents and IDEs work with EDA Bridge Runtime?</strong></summary>
-<p>Any Model Context Protocol (MCP) client works via <code>eda-runtime mcp serve --surface vnext</code>, including Codex, Antigravity, Claude Code, Cursor, and Pi. DeepSeek Harness additionally gets native <code>Sn</code> selection chips and docking panels via <code>@eda-bridge-runtime/dsh-eda-bridge</code>.</p>
+<summary><strong>1. Do I need to manually run <code>eda-runtime serve</code> before opening Codex, Antigravity, or Claude Code?</strong></summary>
+<p>No for local MCP stdio usage: your MCP client launches <code>eda-runtime mcp serve --surface vnext</code> automatically. Start <code>eda-runtime ui</code> (or <code>eda-runtime serve --port 0</code>) when you want the Environment Center dashboard, continuous SSH clipboard sync, or DeepSeek Harness HTTP/SSE integration.</p>
 </details>
 
 <details>
-<summary><strong>2. Can the AI overwrite or corrupt my live ADS schematic or HFSS project?</strong></summary>
-<p>No by default. Every action runs inside explicit mode boundaries: <code>eda.inspect</code> is read-only, <code>live_patch</code> requires a bound session fingerprint + reversible transaction/branch rollback without auto-saving, and <code>copy_solve</code> operates strictly on a protected sibling copy.</p>
+<summary><strong>2. Can the Agent corrupt or overwrite my open ADS schematic or HFSS project?</strong></summary>
+<p>No by default. Reads use strict read-only <code>eda.inspect</code>; live GUI adjustments are wrapped in reversible undo/branch transactions that never auto-save; and simulations run on isolated sibling copies.</p>
 </details>
 
 <details>
-<summary><strong>3. How do I run the AI Agent on my laptop while ADS or HFSS runs on a Linux server?</strong></summary>
-<p>Install Runtime on your laptop, install <code>ads-agent-bridge</code> or <code>ansysem-agent-bridge</code> on the Linux server, and register the server via the Environment Center Web UI (SSH provisioning) or <code>eda-runtime</code>. Point-and-Ask selections made inside X11/Xvfb on the Linux server automatically sync to your laptop clipboard.</p>
+<summary><strong>3. What if I already copied a legacy <code>EDA_CONTEXT:v2:</code> JSON block instead of <code>[@eda:Sn ...]</code>?</strong></summary>
+<p>Paste it directly—<code>eda.context</code> still accepts both compact <code>[@eda:Sn ...]</code> handles and legacy <code>EDA_CONTEXT:v2:</code> / Base64 tokens.</p>
 </details>
 
 <details>
-<summary><strong>4. What is the difference between <code>[@eda:Sn ...]</code> and <code>EDA_CONTEXT:v2:</code>?</strong></summary>
-<p><code>[@eda:Sn ...]</code> (introduced in v0.3.0a1) is a compact immutable reference stored in Runtime's 50-item ring buffer and resolved on demand with <code>eda.context(refs=[...])</code>, saving prompt space and enabling multi-window/cross-EDA batching. Legacy <code>EDA_CONTEXT:v2:</code> JSON blocks remain fully supported.</p>
-</details>
-
-<details>
-<summary><strong>5. Does EDA Bridge Runtime replace official vendor APIs with limited wrappers?</strong></summary>
-<p>No. Runtime + vendor Bridges let Agents search version-matched local documentation and execute official ADS Python/AEL or Ansys PyAEDT/PyEDB code inside governed, verified transactions. Missing Markdown packs never block official Python execution.</p>
+<summary><strong>4. Do my PDKs, customer models, or vendor help files get uploaded anywhere?</strong></summary>
+<p>No. Everything stays on the EDA host. Only loopback <code>127.0.0.1</code> sockets (or your own SSH tunnel) carry typed tool calls and structured verification summaries.</p>
 </details>
 
 ---
 
-## Documentation & Links
+## Safety Guarantees & More Documentation
 
-- [Architecture overview](docs/ARCHITECTURE.md) · [Capability growth model](docs/CAPABILITY_MODEL.md)
-- [Native execution and vNext migration](docs/NATIVE_EXECUTION.md)
-- [MCP and Codex integration](docs/MCP_AND_CODEX.md) · [Pi Agent pilot](docs/PI_AGENT_PILOT.md)
-- [Agent host, EDA host, and combined deployment](docs/DEPLOYMENT_ROLES.md)
-- [Acceptance evidence](docs/ACCEPTANCE.md) · [October core acceptance](https://github.com/cottman99/eda-bridge-runtime/blob/v0.2.0a1/docs/VALIDATION_2026-10-23_NATIVE_CORE.md)
-- [Request protocol schema](docs/schemas/request-v1.schema.json) · [Changelog](CHANGELOG.md) · [Current scope](docs/V0_1_SCOPE.md)
+- **Localhost only (`127.0.0.1`)**, random session tokens, append-only structured audit ledger, and no implicit save on user projects.
+- Missing optional Markdown/experience packs never block running official vendor Python inside governed transactions.
+- **Docs**: [Architecture](docs/ARCHITECTURE.md) · [Capability Model](docs/CAPABILITY_MODEL.md) · [Native Execution](docs/NATIVE_EXECUTION.md) · [MCP & Codex](docs/MCP_AND_CODEX.md) · [Deployment Roles](docs/DEPLOYMENT_ROLES.md) · [Acceptance](docs/ACCEPTANCE.md) · [October Core Acceptance](https://github.com/cottman99/eda-bridge-runtime/blob/v0.2.0a1/docs/VALIDATION_2026-10-23_NATIVE_CORE.md) · [Protocol Schema](docs/schemas/request-v1.schema.json) · [Changelog](CHANGELOG.md)
 
-> **Software Status:** Public alpha (`0.3.0a1`). Validate new setups on disposable projects before running production designs.
+> **Software Status:** Public alpha (`0.3.0a1`). Test new setups on disposable projects before running production designs.
