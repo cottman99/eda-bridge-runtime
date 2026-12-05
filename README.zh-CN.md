@@ -38,21 +38,63 @@ flowchart LR
 | 步骤 | 工程师操作 | 底层执行机制 |
 | :--- | :--- | :--- |
 | **1. 捕获** | 在 ADS 或 AEDT 中框选器件/几何/工程树，右键点击 **`Copy for AI`** | 本地生成 6 位短 ID，原子写入 `eda.context-ref/v1`（`<= 50 ms`，零 SDK 冷导入），默认复制 `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`（可通过 `EDA_COPY_LINK_FORMAT=mcp-resource\|eda\|at` 切换），并即时推送 `notifications/resources/list_changed` |
-| **2. 组合** | 在对话框中自由粘贴多条链接，或输入 **`@`** 选取在线会话（`eda://live/…`）与近期捕获 | **Codex App / Codex VS Code** 零插件原生变胶囊与 `@` 搜索（`openai/mentions`）；**DeepSeek Harness** 原生胶囊与 `@`；**Claude Code / Gemini CLI / OpenCode / VS Code** 自动刷新 **MCP Resources** |
+| **2. 组合** | 在对话框中自由粘贴多条链接，或输入 **`@`** 选取在线会话（`eda://live/…`）与近期捕获 | **Codex App / VS Code**：两步 **`@` → `EDA Bridge Runtime`** 零插件插入可点击原生 `resourceMention` 卡片，纯文本 `Ctrl+V` 粘贴由 `eda.context` 兜底解析；**DeepSeek Harness**：一步 **`@`** 与 **`Ctrl+V` 粘贴**均直接变蓝色行内胶囊；**Claude Code / Gemini CLI / OpenCode / VS Code** 自动刷新 **MCP Resources** |
 | **3. 执行** | 让 Agent 查文档、读参数、微调原理图/版图，或后台跑电路/EM 扫描 | 只读 `eda.inspect`、默认直连当前工程 `eda.run(mode="live")`（单步 `Ctrl+Z` / `Undo`，绝不隐式存盘）、零复制后台原位求解 `mode="background"`，或显式按需的有界隔离副本 `mode="copy_solve"` |
 
 ---
 
-## 实景效果 Showcase（`v0.5.0a3`）
+## 实景效果与卡片 / 链接 / `/ui` 解读指南（`v0.5.0a3`）
 
-### 原生 `@` 补全选择器与极简 240 行 `/ui` 控制台
+### 1. Codex Desktop App 与 DeepSeek Harness（`DSH`）实景对照：`@` 触发与粘贴链接
 
-| 原生 `@` 选择器（最近 EDA 捕获置顶展示） | 极简 240 行 `/ui` 控制台（`eda-runtime serve`） |
+不同 AI 客户端对 `@` 菜单与粘贴 `[Label](mcp-resource://…)` 链接的交互机制并不相同，以下是两款主力桌面 App 的实拍对照：
+
+| Codex Desktop App — 两步 `@` 选择器 | DeepSeek Harness（`DSH`）— 一步 `@` 选择器 |
 | :---: | :---: |
-| ![DeepSeek Harness 原生 @ 列表置顶展示最近 ADS 与远程 HFSS 上下文](docs/assets/readme/v05-dsh-at-picker.png) | ![极简 EDA Bridge Runtime /ui 控制台展示连接管理、活跃任务与最近复制](docs/assets/readme/v05-runtime-console.png) |
-| *输入 `@` 立即列出本机与远程 SSH 近期捕获的 ADS/HFSS 对象，零闲置轮询。* | *纯本机 `127.0.0.1` 控制台，只保留连接管理（本机/SSH）、活跃任务与最近复制。* |
+| ![Codex Desktop App 两步 @ 选择器展示红色 EDA Bridge Runtime 范围徽章、近期捕获与在线会话](docs/assets/readme/v05-codex-at-picker.png) | ![DeepSeek Harness 一步 @ 选择器在顶部 EDA 分组列出近期捕获与在线会话，底部显示绿色 EDA 控制台按钮](docs/assets/readme/v05-dsh-at-picker.png) |
+| *输入 `@` → 先选 `EDA Bridge Runtime`，出现红色范围徽章后立即列出近期捕获（上方）与 `Live` 在线会话（下方）。* | *直接输入 `@` 就在顶部弹出 `EDA` 分组（同时列出近期捕获与 `Live` 会话），输入框下方带绿色 `● EDA` 管理入口。* |
 
-### 原生 EDA 软件实拍成果（未做外部重绘）
+- **Codex Desktop App & Codex VS Code（`@` 与 `Ctrl+V` 行为区别）：**
+  - **想出原生卡片，请走两步 `@` → `EDA Bridge Runtime`**：直接输入 `@PatchAnt` 只会搜索当前工作区文件；必须先选中 **`EDA Bridge Runtime`** 出现红色 `[ ] EDA Bridge Runtime` 范围徽章，再回车选取任意捕获或 `Live` 会话，才会插入**可点击的原生 `resourceMention` 卡片**（点击可在右侧展开 MCP Resource 预览抽屉）。
+  - **直接 `Ctrl+V` 粘贴链接会发生什么**：粘贴纯文本 `[HFSS 3D@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F9b4e10)` 在 Codex 里会保持普通文本，且发送时 Codex 的 `remark-stringify` 会把左括号转义成 `\(`（`[Label]\(mcp-resource://…)`）。**这并非报错**——`eda.context` 会自动剥离转义并正确解析出 6 位 ID，只是界面上不会折成卡片。
+- **DeepSeek Harness（`DSH 0.2.2-rc.5+`，`@` 与 `Ctrl+V` 全原生）：**
+  - **`@` 选取与 `Ctrl+V` 粘贴均直接变蓝色行内胶囊**：把 `[Label](mcp-resource://…)` 或 `[Label](eda://c/…)` 粘贴进输入框会立即折叠成顶部主图（`v05-dsh-inline-chips.png`）中的蓝色 `@ Label` 行内胶囊，发送后在气泡中同样保持圆角胶囊卡片。点击输入框左下角绿色 **`● EDA`** 按钮可直接打开 `/ui` 管理网页。
+
+### 2. 具体怎么看、怎么解读：链接、卡片与 `@` 条目解剖
+
+```text
+[HFSS 3D@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F9b4e10)
+ │       │         │          │      │                                  └─ 规范资源 URI：eda://c/9b4e10
+ │       │         │          │      └─ MCP 资源协议封装（服务名 + 百分号编码的内部 URI）
+ │       │         │          └─ 选中的器件 / 端口 / 工程树节点（设计级捕获时省略）
+ │       │         └─ 当前设计名或 cellview 名
+ │       └─ 远程 SSH 主机别名（本机捕获时省略）
+ └─ EDA 工具标识：ADS | HFSS | HFSS 3D | AEDT
+```
+
+| 你在对话框或 `@` 列表里看到的内容 | 它代表什么 | Agent 底层实际读取的信息 |
+| :--- | :--- | :--- |
+| **`eda://c/<6位ID>`**（如 `HFSS 3D@lab-gpu · PatchAnt · Port1`） | **`Copy for AI` 捕获快照** | 精确解析宿主机、`(pid, port)`、工程/工作区路径、设计/cellview、选中对象列表及修订指纹 |
+| **`eda://live/<连接名>`**（如 `ADS · Live (ads-local)`、`AnsysEM@lab-gpu · Live (hfss-lab-gpu)`） | **`Live` 在线会话句柄**（来自 `@` 列表或 `/ui` **`COPY LIVE`**） | 无需先点 `Copy for AI`，直接绑定该连接上当前已打开的实时 EDA 窗口 |
+| **`[Label]\(mcp-resource://…)`**（左括号前多出 `\`） | **Codex 纯文本粘贴的正常转义** | `eda.context` 会自动忽略 `\` 并准确提取 6 位 ID（`9b4e10`），功能完全不受影响；想要卡片改走 `@` 即可 |
+| **`@` 菜单右侧 / 第二行灰色小字** | **精准消歧元信息** | 捕获项显示 `library:cell:view · host` 或 `design · host`；在线会话显示 `<EDA版本> · <host> · live session` |
+
+### 3. `/ui` 管理网页怎么打开、怎么看、怎么用
+
+在终端执行 `eda-runtime serve` 后打开输出的本机环回地址 `http://127.0.0.1:<port>/ui`（或在 DeepSeek Harness 中直接点击绿色 **`● EDA`** 按钮）：
+
+<p align="center">
+  <img src="docs/assets/readme/v05-runtime-console.png" alt="EDA Bridge Runtime /ui 管理网页展示状态栏、Connections 连接管理、Active Jobs & Patches 活跃任务与 Recent Copies 最近复制" width="820">
+</p>
+
+| 网页区块 / 控件 | 展示的核心信息 | 按钮作用与使用时机 |
+| :--- | :--- | :--- |
+| **顶部标题栏与状态横幅**（如 `ONLINE: hfss-lab-gpu`） | 当前运行时状态与最近一次探测/操作回执 | **`REFRESH`** 立即主动重探全部本机/SSH 连接、任务进度与最近捕获 |
+| **`CONNECTIONS` 连接管理**（`LOCAL` / `SSH`） | 已注册的本机 EDA 与远程 SSH 宿主机（主机名、`DISPLAY`、EDA 版本与安装路径） | **`+ ADD LOCAL`** / **`+ ADD SSH`**（填 `user@host` 与可选 `DISPLAY :4`）；**`COPY LIVE`** 一键复制 `eda://live/<conn>` 链接；**`TEST`** 实测连通性与活跃 EDA 窗口；**`REMOVE`** 移除连接 |
+| **`ACTIVE JOBS & PATCHES` 活跃任务与补丁** | 实时 SSE 进度条（如 `RUNNING 64%`、求解阶段 `Adaptive Pass 4 (DeltaS = 0.018)`、`patch_id`）及已完成的实时修改（`COMPLETED 100%`、`db_uu.Transaction · revert_unsaved ready`） | **`CANCEL`** 干净中止运行中的仿真并回收整个求解器进程树；**`ROLLBACK`** 按 `patch_id` 一键回滚对应的实时修改 |
+| **`RECENT COPIES` 最近复制** | 汇总本机与所有远程 SSH 宿主机最新的 `Copy for AI` 记录（`eda://c/<id>`） | **`COPY`** 一键把该条链接复制到当前电脑剪贴板——远程 Linux SSH 没开剪贴板镜像时尤其好用 |
+
+### 4. 原生 EDA 软件实拍成果（未做外部重绘）
 
 | 可继续编辑的 ADS 原理图（`DE`） | 可继续编辑的 ADS 数据显示页（`DDS`） |
 | :---: | :---: |
@@ -64,7 +106,7 @@ flowchart LR
 
 ---
 
-## 生态组件与客户端支持矩阵
+## 生态组件与实机核验客户端矩阵
 
 ### 配套厂商 Bridge（三仓统一对齐 `v0.5.0a3`）
 
@@ -74,21 +116,24 @@ flowchart LR
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a3`） | Keysight ADS DE/DDS 插件与执行桥接 | ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a3`） | Ansys AEDT 插件与执行桥接 | AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
 
-### 渐进增强客户端体验矩阵（实机核验）
+### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
-一套标准 MCP 服务端（`eda-runtime mcp serve`）即可按客户端能力自动点亮原生 `@` 补全、原生行内胶囊与 `notifications/resources/list_changed` 实时刷新：
+以下每一行均基于本机已安装客户端二进制/前端源码与实机协议核验结果整理：
 
-| AI 客户端 | 原生 `@` / 上下文选择器 | 输入框内联胶囊 / 高亮 | 粘贴行为 | 接入方式 |
+| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴 `[Label](mcp-resource://…)` | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex Desktop App & Codex VS Code** | ✅ 实时 `@` 搜索（`openai/mentions` → `eda.context`） | ✅ 通过 `@` 选取插入原生 `resourceMention` 胶囊 | 粘贴 Markdown 链接由 `eda.context` 自动解析；用 `@` 选取原生胶囊 | **零客户端插件**（标准 `mcpServers` 或 [`plugins/eda-bridge-runtime/`](plugins/eda-bridge-runtime/)） |
-| **Claude Code CLI** | ✅ `@` 模糊搜索 `resources/list` + `list_changed` 实时刷新 | ⚠️ 终端 `@server:uri` 语法引用 | ✅ 粘贴 `@eda-bridge-runtime:eda://c/<id>` 客户端自动 `resources/read` 注入 | 标准 `mcpServers` |
-| **Gemini CLI** | ✅ `@` 资源自动补全（`ResourceRegistry`） | ⚠️ 终端 `@server:uri` + 客户端读取卡片 | ✅ 粘贴 `@eda-bridge-runtime:eda://c/<id>` 客户端自动 `resources/read` 注入 | 标准 `mcpServers` |
-| **OpenCode CLI** | ✅ `@` 资源补全 + `list_changed` 实时刷新 | ✅ 终端原生 `extmark` 高亮徽章 | 纯文本（通过 `@` 选择生成 `extmark` 高亮块） | 标准 `mcpServers` |
-| **DeepSeek Harness（`0.2.2-rc.5+`）** | ✅ 原生 `@` 列表同时展示在线会话与近期捕获（`/v1/mentions`） | ✅ 原生 `ReferenceChipNode` 行内与已发胶囊 | ✅ 粘贴 `mcp-resource://…` 或 `eda://…` 均自动变胶囊 | 薄 Cordis 插件（[`integrations/dsh-eda-bridge/`](integrations/dsh-eda-bridge/)） |
-| **VS Code 原生 Chat** | ✅ Add Context → MCP Resources + `/mcp.eda-bridge-runtime.*` | ✅ Chat 上下文附件原生胶囊 | 通过上下文选择器添加或粘贴 Markdown | 标准 `mcp.json` |
-| **Codex CLI / Antigravity / Cursor / 通用 MCP** | 5 个统一 MCP 工具 + `read_mcp_resource` | 通用 Markdown 链接 | 直接粘贴，由 `eda.context` 自动解析 | 标准 `mcpServers` |
+| **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ⚠️ 纯文本（发送时转义 `\(`）；仍由 `eda.context` 正常解析 | `mcp-resource`（默认；要卡片请用 `@`） |
+| **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ⚠️ 纯文本；由 `eda.context` 正常解析 | `mcp-resource`（默认；要卡片请用 `@`） |
+| **DeepSeek Harness（`DSH`）**（`0.2.2-rc.5+`） | 一步：**`@`** → 顶部 **`EDA`** 分组（`/v1/mentions`） | ✅ 蓝色行内胶囊 + 已发气泡卡片（`ReferenceChipNode`） | ✅ **立即自动折叠为蓝色行内胶囊**（同时兼容 `mcp-resource://` 与 `eda://`） | `mcp-resource` 或 `eda` |
+| **Claude Code CLI**（`2.1+`） | **`@`** 模糊补全 `@eda-bridge-runtime:eda://…`（`list_changed` 刷新） | ⚠️ 终端 `@server:uri` 高亮 + 客户端自动读入 | 纯文本（`eda.context`）；粘贴 `@eda-bridge-runtime:eda://c/<id>` 可触发客户端自动读入 | `at`（粘贴即自动读）或 `eda` |
+| **Claude Code VS Code 扩展** | Webview `@` 仅搜工作区文件（`@server:uri` 走 CLI） | ⚠️ 图形界面 `@` 仅列文件 | 纯文本；由 `eda.context` 正常解析 | `eda` 或 `mcp-resource` |
+| **Gemini CLI**（`0.67+`） | **`@`** 自动补全 MCP 资源（`ResourceRegistry` + `list_changed`） | ⚠️ `@server:uri` + 客户端资源读取卡片 | 纯文本（`eda.context`）；粘贴 `@eda-bridge-runtime:eda://c/<id>` 可触发客户端自动读入 | `at`（粘贴即自动读）或 `eda` |
+| **OpenCode CLI**（`1.18+`） | **`@`** 补全 MCP 资源（支持 `list_changed` 实时刷新） | ✅ 终端原生 `extmark` 高亮徽章 + 自动读入 | 纯文本；由 `eda.context` 正常解析 | `eda` 或 `mcp-resource` |
+| **VS Code 原生 Chat**（`1.140+`） | **`Add Context → MCP Resources`** + `/mcp.eda-bridge-runtime.*` | ✅ 原生 Chat 上下文附件胶囊 | 纯文本；由 `eda.context` 正常解析 | `eda` 或 `mcp-resource` |
+| **Codex CLI**（`0.173+`） | 仅搜工作区文件（通过 5 个 MCP 工具 + `read_mcp_resource` 使用） | — | 纯文本；由 `eda.context` 正常解析 | `eda` 或 `mcp-resource` |
+| **Antigravity / Cursor / ZCode** | 标准 5 个 MCP 工具 + `read_mcp_resource` | — | 纯文本；由 `eda.context` 正常解析 | `eda` 或 `mcp-resource` |
 
-> **复制链接格式（`EDA_COPY_LINK_FORMAT`）：** 默认为 `mcp-resource`（`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`），粘贴进 **DeepSeek Harness** 直接变原生胶囊并在所有客户端由 `eda.context` 自动解析（在 **Codex App / VS Code** 中直接输入 `@` 选取即可插入原生 `resourceMention` 胶囊）。纯 CLI 用户可按需设置 `EDA_COPY_LINK_FORMAT=eda`（最短 `[Label](eda://c/<id>)`）或 `EDA_COPY_LINK_FORMAT=at`（`@eda-bridge-runtime:eda://c/<id>` 供 **Claude Code CLI / Gemini CLI** 粘贴即自动读入），并通过 `EDA_MCP_SERVER_NAME` 自定义服务名。
+> **复制链接格式（`EDA_COPY_LINK_FORMAT`）：** 默认为 `mcp-resource`（`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`），粘贴进 **DeepSeek Harness** 直接自动折成蓝色行内胶囊，在所有客户端均由 `eda.context` 稳定解析（在 **Codex App / VS Code** 中想插入可点击卡片，请直接输入 **`@` → `EDA Bridge Runtime`**）。纯 CLI 用户可按需设置 `EDA_COPY_LINK_FORMAT=eda`（最短 `[Label](eda://c/<id>)`）或 `EDA_COPY_LINK_FORMAT=at`（`@eda-bridge-runtime:eda://c/<id>` 供 **Claude Code CLI / Gemini CLI** 粘贴即客户端自动读入），并通过 `EDA_MCP_SERVER_NAME` 自定义服务名。
 
 ---
 
