@@ -345,8 +345,7 @@ def test_verified_memory_remember_and_10x_patch_rollback_stress(tmp_path: Path) 
             action="remember",
             title="ADS 2026 resistor live patch uses Transaction",
             note=(
-                "Always wrap schematic parameter edits inside Transaction(design) "
-                "for 0.6ms revert."
+                "Always wrap schematic parameter edits inside Transaction(design) for 0.6ms revert."
             ),
         )
         assert rem["memory"]["verified_by_job_id"] == last_job_id
