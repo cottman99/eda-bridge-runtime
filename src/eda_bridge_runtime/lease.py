@@ -20,6 +20,9 @@ class Lease:
     expires_at: float
 
 
+LeaseTicket = Lease
+
+
 class LeaseStore:
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)

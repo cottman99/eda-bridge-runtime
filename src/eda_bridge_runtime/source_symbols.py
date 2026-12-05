@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .connections import runtime_home
+from .resources import runtime_home
 
 SYMBOL_INDEX_SCHEMA_VERSION = 2
 MAX_INDEX_FILES = 4000

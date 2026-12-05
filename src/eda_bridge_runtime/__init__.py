@@ -1,22 +1,24 @@
-"""Agent-neutral execution runtime for EDA bridges."""
+"""Agent-neutral Protocol v2 execution runtime for local and remote EDA bridges."""
 
 from ._version import __version__
 from .adapter import Adapter, AdapterContext, AdapterResult
-from .connections import ConnectionRegistry, ConnectionSpec, discover_connection_origin
-from .context import EDAContext, capability_digest, stable_origin_id
-from .experience_library import (
-    EXPERIENCE_ASSET_SCHEMA,
-    EXPERIENCE_LIBRARY_SCHEMA,
-    get_experience_asset,
-    list_experience_assets,
-    parse_experience_asset,
-    validate_compiled_shortcut_binding,
-    validate_experience_asset,
-    validate_experience_library,
+from .connections import ConnectionRegistry, ConnectionSpec
+from .context_store import (
+    CONTEXT_REF_SCHEMA,
+    EDA_LINK_RE,
+    EDA_URI_RE,
+    ContextStore,
+    extract_eda_ids,
+    format_markdown_link,
+    validate_context_ref,
 )
-from .jobs import JobStore
+from .control_plane import ControlPlane
+from .events import EventBus
+from .job_index import JobIndex
+from .jobs import JobStore, pid_is_alive
 from .ledger import ExecutionLedger
-from .live_edit import LIVE_EDIT_SCHEMA, validate_live_edit
+from .local_api import LocalAPIServer
+from .mcp import MCP_RESOURCE_TEMPLATES, MCP_TOOLS, MCPHandler, serve_mcp_stdio
 from .native_program import (
     NATIVE_PROGRAM_SCHEMA,
     OPERATION_CLASSES,
@@ -24,43 +26,76 @@ from .native_program import (
     validate_native_program,
     validate_python_program,
 )
-from .protocol import ActorIdentity, RequestEnvelope, ResponseEnvelope, project_run
+from .protocol import (
+    FAST_OPS,
+    HANDSHAKE_PROTOCOL,
+    PROTOCOL_VERSION,
+    REQUEST_PROTOCOL,
+    RESPONSE_PROTOCOL,
+    HandshakeRequest,
+    HandshakeResponse,
+    RequestEnvelope,
+    ResponseEnvelope,
+)
+from .resources import runtime_home
 from .runtime import Runtime
 from .supervisor import run_job_worker, spawn_detached_worker
+from .transport import (
+    DualLaneTransport,
+    LocalTransport,
+    PersistentStdioTransport,
+    SSHStdioTransport,
+    Transport,
+    serve_json_lines,
+)
 
 __all__ = [
     "__version__",
-    "ActorIdentity",
     "Adapter",
     "AdapterContext",
     "AdapterResult",
+    "CONTEXT_REF_SCHEMA",
     "ConnectionRegistry",
     "ConnectionSpec",
-    "discover_connection_origin",
-    "EDAContext",
-    "capability_digest",
+    "ContextStore",
+    "ControlPlane",
+    "DualLaneTransport",
+    "EDA_LINK_RE",
+    "EDA_URI_RE",
+    "EventBus",
     "ExecutionLedger",
-    "EXPERIENCE_ASSET_SCHEMA",
-    "EXPERIENCE_LIBRARY_SCHEMA",
-    "get_experience_asset",
+    "FAST_OPS",
+    "HANDSHAKE_PROTOCOL",
+    "HandshakeRequest",
+    "HandshakeResponse",
+    "JobIndex",
     "JobStore",
-    "list_experience_assets",
-    "LIVE_EDIT_SCHEMA",
+    "LocalAPIServer",
+    "LocalTransport",
+    "MCPHandler",
+    "MCP_RESOURCE_TEMPLATES",
+    "MCP_TOOLS",
+    "NATIVE_PROGRAM_SCHEMA",
+    "OPERATION_CLASSES",
+    "PROTOCOL_VERSION",
+    "PersistentStdioTransport",
+    "REQUEST_PROTOCOL",
+    "RESPONSE_PROTOCOL",
     "RequestEnvelope",
     "ResponseEnvelope",
     "Runtime",
-    "project_run",
-    "parse_experience_asset",
-    "NATIVE_PROGRAM_SCHEMA",
+    "SSHStdioTransport",
+    "Transport",
+    "extract_eda_ids",
+    "format_markdown_link",
     "native_program_capability_contract",
-    "OPERATION_CLASSES",
-    "validate_native_program",
-    "validate_compiled_shortcut_binding",
-    "validate_experience_asset",
-    "validate_experience_library",
-    "validate_live_edit",
-    "validate_python_program",
+    "pid_is_alive",
     "run_job_worker",
+    "runtime_home",
+    "serve_json_lines",
+    "serve_mcp_stdio",
     "spawn_detached_worker",
-    "stable_origin_id",
+    "validate_context_ref",
+    "validate_native_program",
+    "validate_python_program",
 ]

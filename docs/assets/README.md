@@ -4,10 +4,10 @@ The README logo, `runtime-engineer-workflow-v3.png`, and social-preview images
 are synthetic assets generated with OpenAI Image 2. They contain no customer
 project, EDA screenshot, private host information, or vendor artwork.
 
-`readme/vnext-architecture.png` shows the clean 5-tool vNext control plane, and
-`readme/showcase-web-ui.png`, `readme/showcase-ads-popover.png`, and
-`readme/showcase-dsh-workflow.png` show sanitized real UI captures using synthetic
-workstations (`rf-cluster-01`) and public demo circuits (`RuntimeEval_lib:Main`). The exact-data
+`readme/v05-dsh-inline-chips.png`, `readme/v05-dsh-at-picker.png`, and
+`readme/v05-runtime-console.png` show sanitized real `v0.5.0a1` UI captures using
+synthetic public fixtures (`local-win`, `lab-gpu`, `rf_demo_lib:LNA_Stage1:schematic`,
+`PatchAnt.aedt`). The exact-data
 `runtime-complete-workflow-time.png` chart is derived from the retained public
 ADS and HFSS acceptance results documented in `docs/ACCEPTANCE.md`; it is one
 functional trial per Agent and EDA, not a statistical speed ranking.

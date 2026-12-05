@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cottman99/eda-bridge-runtime/request-v2.schema.json",
+  "title": "EDA Bridge Request Envelope v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "request_id",
+    "operation",
+    "target",
+    "payload",
+    "timeout_seconds",
+    "idempotency_key",
+    "created_at"
+  ],
+  "properties": {
+    "protocol": { "const": "eda-runtime.request/v2" },
+    "request_id": { "type": "string", "minLength": 1 },
+    "operation": { "type": "string", "minLength": 1 },
+    "target": { "type": "object" },
+    "payload": { "type": "object" },
+    "timeout_seconds": { "type": "number", "exclusiveMinimum": 0 },
+    "idempotency_key": { "type": ["string", "null"] },
+    "created_at": { "type": "string", "minLength": 1 }
+  }
+}

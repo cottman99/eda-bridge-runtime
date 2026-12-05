@@ -1,4 +1,4 @@
-"""JSON-lines transports. SSH is delivery, not an EDA execution model."""
+"""Protocol v2 JSON-lines transports and dual-lane fast/exec orchestration."""
 
 from __future__ import annotations
 
@@ -13,16 +13,30 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TextIO
 
+from ._version import __version__
 from .errors import ExecutionError
-from .protocol import HANDSHAKE_PROTOCOL, RequestEnvelope, ResponseEnvelope, new_id
+from .protocol import (
+    FAST_OPS,
+    FAST_OPS_LIST,
+    HANDSHAKE_PROTOCOL,
+    PROTOCOL_VERSION,
+    HandshakeRequest,
+    HandshakeResponse,
+    RequestEnvelope,
+    ResponseEnvelope,
+    format_v2_error,
+    new_id,
+)
 
 
 class Transport(ABC):
     @abstractmethod
-    def request(self, request: RequestEnvelope) -> ResponseEnvelope:
+    def request(
+        self, request: RequestEnvelope, *, timeout_seconds: float | None = None
+    ) -> ResponseEnvelope:
         pass
 
     @abstractmethod
@@ -34,7 +48,10 @@ class LocalTransport(Transport):
     def __init__(self, handler: Callable[[RequestEnvelope], ResponseEnvelope]):
         self.handler = handler
 
-    def request(self, request: RequestEnvelope) -> ResponseEnvelope:
+    def request(
+        self, request: RequestEnvelope, *, timeout_seconds: float | None = None
+    ) -> ResponseEnvelope:
+        del timeout_seconds
         return self.handler(request)
 
     def close(self) -> None:
@@ -44,9 +61,17 @@ class LocalTransport(Transport):
 class PersistentStdioTransport(Transport):
     """One persistent child process for many requests, avoiding per-call startup."""
 
-    def __init__(self, command: Sequence[str], *, timeout_seconds: float = 30):
+    def __init__(
+        self,
+        command: Sequence[str],
+        *,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 30,
+    ):
         self.command = list(command)
+        self.env: dict[str, str] = {str(k): str(v) for k, v in (env or {}).items()}
         self.timeout_seconds = timeout_seconds
+        self.handshake: HandshakeResponse | None = None
         self._lock = threading.Lock()
         self._process: subprocess.Popen[str] | None = None
         self._stdout_queue: queue.Queue[str | None] = queue.Queue()
@@ -60,6 +85,7 @@ class PersistentStdioTransport(Transport):
             process_group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
         else:
             process_group = {"start_new_session": True}
+        child_env = {**os.environ, **self.env} if self.env else None
         self._process = subprocess.Popen(  # noqa: S603
             self.command,
             stdin=subprocess.PIPE,
@@ -68,6 +94,7 @@ class PersistentStdioTransport(Transport):
             text=True,
             encoding="utf-8",
             bufsize=1,
+            env=child_env,
             **process_group,
         )
         self._stdout_queue = queue.Queue()
@@ -75,16 +102,16 @@ class PersistentStdioTransport(Transport):
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         try:
-            handshake = self._exchange(
-                {"protocol": HANDSHAKE_PROTOCOL, "versions": [1]},
+            raw_reply = self._exchange(
+                HandshakeRequest().to_dict(),
                 timeout_override=timeout_override,
             )
-        except Exception:
+            self.handshake = HandshakeResponse.from_dict(raw_reply)
+        except Exception as exc:
             self.close()
-            raise
-        if handshake.get("protocol") != HANDSHAKE_PROTOCOL or handshake.get("selected") != 1:
-            self.close()
-            raise RuntimeError("runtime handshake failed")
+            if isinstance(exc, TimeoutError | ConnectionError):
+                raise
+            raise RuntimeError(f"runtime handshake failed: {exc}") from exc
 
     def _read_stdout(self) -> None:
         assert self._process and self._process.stdout
@@ -127,10 +154,15 @@ class PersistentStdioTransport(Transport):
     def request(
         self, request: RequestEnvelope, *, timeout_seconds: float | None = None
     ) -> ResponseEnvelope:
+        effective_timeout = (
+            float(timeout_seconds)
+            if timeout_seconds is not None
+            else float(request.timeout_seconds or self.timeout_seconds)
+        )
         with self._lock:
-            self._start(timeout_override=timeout_seconds)
+            self._start(timeout_override=effective_timeout)
             try:
-                data = self._exchange(request.to_dict(), timeout_override=timeout_seconds)
+                data = self._exchange(request.to_dict(), timeout_override=effective_timeout)
             except TimeoutError:
                 raise
             except (BrokenPipeError, ConnectionError, OSError) as exc:
@@ -140,9 +172,9 @@ class PersistentStdioTransport(Transport):
                         "connection was lost during a mutating request; query with the same "
                         "idempotency key instead of blindly replaying it"
                     ) from exc
-                self._start(timeout_override=timeout_seconds)
-                data = self._exchange(request.to_dict(), timeout_override=timeout_seconds)
-            resp = ResponseEnvelope(**data)
+                self._start(timeout_override=effective_timeout)
+                data = self._exchange(request.to_dict(), timeout_override=effective_timeout)
+            resp = ResponseEnvelope.from_dict(data)
             if resp.request_id and request.request_id and resp.request_id != request.request_id:
                 self.close()
                 raise ConnectionError(
@@ -154,13 +186,9 @@ class PersistentStdioTransport(Transport):
     def close(self) -> None:
         process = self._process
         self._process = None
+        self.handshake = None
         if process is None or process.poll() is not None:
             return
-
-        # EOF is the normal shutdown contract for both a local JSON-lines worker
-        # and ``ssh <host> <bridge> runtime serve``.  Give that path a short chance
-        # before terminating the isolated process tree.  A bounded close keeps an
-        # MCP reset or server shutdown from hanging on an uncooperative child.
         if process.stdin is not None:
             with contextlib.suppress(OSError):
                 process.stdin.close()
@@ -330,6 +358,7 @@ class SSHStdioTransport(PersistentStdioTransport):
         host: str,
         remote_command: Sequence[str],
         *,
+        env: Mapping[str, str] | None = None,
         ssh_binary: str = "ssh",
         ssh_options: Sequence[str] = (),
         timeout_seconds: float = 30,
@@ -337,44 +366,110 @@ class SSHStdioTransport(PersistentStdioTransport):
         if not host or host.startswith("-"):
             raise ValueError("invalid SSH host")
         merged_opts = _merge_ssh_options(ssh_options)
-        command = [ssh_binary, *merged_opts, host, shlex.join(remote_command)]
+        full_remote: list[str] = []
+        if env:
+            full_remote.append("/usr/bin/env")
+            for key, value in env.items():
+                full_remote.append(f"{key}={value}")
+        full_remote.extend(remote_command)
+        command = [ssh_binary, *merged_opts, host, shlex.join(full_remote)]
         super().__init__(command, timeout_seconds=timeout_seconds)
+
+
+class DualLaneTransport(Transport):
+    """Separate lazy fast control lane and exec lane so slow EDA ops never block fast ops."""
+
+    def __init__(
+        self,
+        factory: Callable[[], Transport],
+        *,
+        fast_ops: frozenset[str] = FAST_OPS,
+    ) -> None:
+        self._factory = factory
+        self._fast_ops = frozenset(fast_ops)
+        self._init_lock = threading.Lock()
+        self._fast_lane: Transport | None = None
+        self._exec_lane: Transport | None = None
+
+    def _lane_name(self, request: RequestEnvelope) -> str:
+        if request.operation == "bridge.info" and bool(request.payload.get("include_manifest")):
+            return "exec"
+        if request.operation in self._fast_ops:
+            return "fast"
+        return "exec"
+
+    def _get_lane(self, lane: str) -> Transport:
+        with self._init_lock:
+            if lane == "fast":
+                if self._fast_lane is None:
+                    self._fast_lane = self._factory()
+                return self._fast_lane
+            if self._exec_lane is None:
+                self._exec_lane = self._factory()
+            return self._exec_lane
+
+    def request(
+        self, request: RequestEnvelope, *, timeout_seconds: float | None = None
+    ) -> ResponseEnvelope:
+        transport = self._get_lane(self._lane_name(request))
+        return transport.request(request, timeout_seconds=timeout_seconds)
+
+    def close(self) -> None:
+        with self._init_lock:
+            fast, exec_lane = self._fast_lane, self._exec_lane
+            self._fast_lane = None
+            self._exec_lane = None
+        for lane in (fast, exec_lane):
+            if lane is not None:
+                with contextlib.suppress(Exception):
+                    lane.close()
 
 
 def serve_json_lines(
     input_stream: TextIO,
     output_stream: TextIO,
     handler: Callable[[RequestEnvelope], ResponseEnvelope],
+    *,
+    bridge: str = "runtime",
+    bridge_version: str = __version__,
+    fast_ops: Sequence[str] = FAST_OPS_LIST,
 ) -> None:
     for line in input_stream:
+        if not line.strip():
+            continue
         data: dict[str, Any] = {}
+        started = time.monotonic()
         try:
             loaded = json.loads(line)
             if not isinstance(loaded, dict):
                 raise ValueError("runtime frame must be a JSON object")
             data = loaded
             if data.get("protocol") == HANDSHAKE_PROTOCOL:
-                versions = data.get("versions", [])
-                response: dict[str, Any] = {
-                    "protocol": HANDSHAKE_PROTOCOL,
-                    "selected": 1 if 1 in versions else None,
-                }
+                if data.get("version") == PROTOCOL_VERSION:
+                    response: dict[str, Any] = HandshakeResponse(
+                        bridge=bridge,
+                        bridge_version=bridge_version,
+                        fast_ops=tuple(fast_ops),
+                    ).to_dict()
+                else:
+                    response = {
+                        "protocol": HANDSHAKE_PROTOCOL,
+                        "version": None,
+                        "error": f"unsupported protocol version: {data.get('version')}",
+                    }
             else:
                 response = handler(RequestEnvelope.from_dict(data)).to_dict()
         except Exception as exc:
             facts = (
                 exc.to_dict()
                 if isinstance(exc, ExecutionError)
-                else {
-                    "code": type(exc).__name__,
-                    "message": str(exc)[:500],
-                }
+                else {"code": type(exc).__name__, "message": str(exc)[:500]}
             )
             response = ResponseEnvelope(
                 request_id=str(data.get("request_id") or new_id("req")),
-                run_id=str(data.get("run_id") or new_id("run")),
-                status="uncertain" if facts.get("execution_uncertain") else "failed",
-                error=facts,
+                status="failed",
+                error=format_v2_error(facts),
+                duration_ms=int(round((time.monotonic() - started) * 1000)),
             ).to_dict()
         output_stream.write(json.dumps(response, separators=(",", ":")) + "\n")
         output_stream.flush()

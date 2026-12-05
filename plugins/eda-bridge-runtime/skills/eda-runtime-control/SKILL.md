@@ -1,33 +1,32 @@
 ---
 name: eda-runtime-control
-description: Operate live or remote EDA targets (Keysight ADS and Ansys AEDT) using the 5-tool vNext MCP surface (eda.context, eda.docs, eda.inspect, eda.run, eda.job) and inline [@eda:Sn ...] selection handles.
+description: Operate local or remote EDA targets using the unified 5-tool MCP surface (eda.context, eda.docs, eda.inspect, eda.run, eda.job), eda://c/<id> context links, and MCP Resources.
 ---
 
-# EDA Runtime Control (vNext)
+# EDA Runtime Control
 
-Use the 5 vNext MCP tools for all EDA inspection, editing, simulation, and documentation lookup:
+Use the 5 unified MCP tools and MCP Resources for EDA inspection, documentation lookup, reversible live edits, and detached solves:
 
-1. `eda.context(eda?, connection?, node?, refs?)`
-   - Always call `eda.context` first to inspect connected nodes, live GUI sessions, active workspace/cellview, `open_cellviews`, `design_manifest`, staged selections, and `recent_refs`.
-   - When the user message contains inline handles like `[@eda:S1 ...]` or `S1`, pass `refs=["S1", ...]` to `eda.context` so the runtime resolves their exact `connection_id`, `workspace`, `cellview`, selected object names/paths, bounding boxes, and fingerprints — even if the active dock queue was already cleared or belongs to another machine/EDA.
-   - Respect `focus` mode and `edit_policy` (`in_place` vs `isolated_copy`) returned by `eda.context`.
+1. **Resolve `eda://c/<id>` References First**
+   - Whenever the user pastes Markdown context links like `[ADS · LNA_Stage1 · R1,C2](eda://c/7f3a9c)` or bare URIs `eda://c/7f3a9c`, resolve them via `eda.context(action="resolve", refs=[...])` or MCP Resource `resources/read("eda://c/7f3a9c")` before acting.
+   - Discover available targets via `eda.context(action="connections")` (or `eda://connections`) and recently captured contexts via `eda.context(action="recent")` (or `eda://recent`).
+   - Pass `include_manifest=true` only when a full design manifest is needed.
 
-2. `eda.docs(eda, query, scope?, limit?, connection?, node?)`
-   - Look up version-locked official SDK APIs (`docs`), local package helper signatures (`symbols`), and verified tips (`memory`) before writing `eda.run` scripts when an API signature is uncertain.
+2. **`eda.docs(action?, query?, path?, focus?, sdk?, ref?, connection?, eda?, limit?)`**
+   - Look up version-matched official documentation (`query`, `get`), static SDK signatures (`symbol`), or index readiness (`status`) before writing Python when an API signature is uncertain.
 
-3. `eda.inspect(eda, code, summary, connection?, node?, workspace?, cellview?, consume_staging?, wait_seconds?, ...)`
-   - Read-only observation inside the target EDA session/design without mutating design state.
+3. **`eda.inspect(code, ref?, connection?, target?, timeout_seconds?)`**
+   - Execute read-only official Python against the resolved live session/design without mutating state.
 
-4. `eda.run(eda, code, mode, summary, validate_code?, branch_name?, connection?, node?, workspace?, cellview?, consume_staging?, wait_seconds?, ...)`
-   - `mode="live_patch"`: reversible in-place mutation with snapshot/validate/auto-rollback (`validate_code` recommended).
-   - `mode="copy_solve"`: detached background simulation/solve on an isolated branch copy (returns a durable `job_id`).
-   - Pass `consume_staging=true` only once a queued staged batch has been intentionally acted upon and verified.
+4. **`eda.run(mode, code, ref?, connection?, target?, validate_code?, branch_name?, max_runtime_seconds?, stall_timeout_seconds?)`**
+   - `mode="live_patch"`: reversible in-place mutation (or sibling branch when `branch_name` is supplied). Returns `patch_id`, `rollback_mode`, and `rollback_scope`.
+   - `mode="copy_solve"`: detached background simulation/solve on an isolated copy (returns durable `job_id` and `stage_dir`).
 
-5. `eda.job(job_id, action, connection?, wait_seconds?, title?, note?)`
-   - Manage asynchronous jobs (`status`, `wait`, `cancel`, `accept`, `rollback`) and promote verified takeaways (`action="remember"`).
+5. **`eda.job(action, job_id?, patch_id?, ref?, connection?, timeout_seconds?)`**
+   - Manage background jobs and reversible patches with `action="status" | "wait" | "cancel" | "rollback"`.
 
 ## Ground Rules
 
-- Never guess design geometry, cellview names, netlists, or simulation results: verify via `eda.context` and `eda.run(mode="inspect")` / `design_manifest`.
-- Preserve user-owned GUI sessions on active displays; target only the resolved `connection_id` and `workspace` from `eda.context` or `refs`.
-- Keep private project paths, geometries, credentials, and host-specific details out of shared skills and public configs.
+- Never guess design geometry, cellview names, netlists, or simulation metrics: verify via `eda.context` and `eda.inspect`.
+- Route operations using resolved `eda://c/<id>` context references or explicit `connection` IDs; preserve user-owned GUI sessions.
+- Report `rollback_mode`, `rollback_scope`, and any `rollback_warning` honestly after `live_patch`.

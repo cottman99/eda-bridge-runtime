@@ -36,5 +36,5 @@ jobs:
       - run: pytest
       - run: ruff check .
       - run: ruff format --check .
+      - run: npm test --prefix integrations/dsh-eda-bridge
       - run: python -m pip wheel --no-deps . --wheel-dir dist
-      - run: npm test --prefix integrations/pi-eda-runtime
