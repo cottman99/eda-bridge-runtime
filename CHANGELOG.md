@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0a2 - 2026-12-05
+
+- **Native Codex Desktop App & Codex VS Code `@` mentions + inline capsules (zero client plugin)**: Advertise `openai/mentions` in both `capabilities.extensions` and `capabilities.experimental` backed by read-only `eda.context(query=...)` returning strict `{"items": [...]}` resource candidates (`eda://c/<id>` + `eda://live/<connection>`). Verified end-to-end against live `codex.exe app-server`.
+- **Live asynchronous `notifications/resources/list_changed` push & local capture ingestion**: `eda-runtime mcp serve` now runs a lightweight stat-gated watcher over `contexts.sqlite3`, `connections.json`, and local ADS/AnsysEM context drop directories (`~/.ads-agent/contexts`, `~/.ansysem-agent/contexts`), pushing `notifications/resources/list_changed` over stdio within `< 1 s` so **Claude Code CLI**, **OpenCode CLI**, and **VS Code** immediately refresh `@` / MCP resource lists after each `Copy for AI` click.
+- **First-class live session resources (`eda://live/<connection>`)**: `resources/list`, `resources/templates/list` (`eda://live/{connection}`), `resources/read`, and `eda.context` / `eda.inspect` / `eda.run` now support referencing live open connections directly via `@` without pre-copying.
+- **Unified multi-format copy links & reference normalization**: Default `Copy for AI` and `/ui` copy format now outputs `[<label>](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` (configurable via `EDA_COPY_LINK_FORMAT=mcp-resource|eda|at` and `EDA_MCP_SERVER_NAME`), collapsing into native inline capsules on paste in **Codex Desktop App**, **Codex VS Code**, and **DeepSeek Harness** while all tools and `resources/read` normalize `mcp-resource://...`, `eda://c/<id>`, `eda://live/<conn>`, and `@<server>:eda://...`.
+- **DSH plugin upgrades (`@eda-bridge-runtime/dsh-eda-bridge`)**: Paste-to-chip and sent-message chips now recognize both `mcp-resource://...` and `eda://...` (captures and live sessions), and the native `@` trigger queries `/v1/mentions` to surface both recent captures and live EDA sessions while staying strictly under the 350-LOC client guard.
+
 ## 0.5.0a1 - 2026-12-05
 
 **Breaking architecture reset:** Upgrade `eda-bridge-runtime`, `ads-agent-bridge`, and `ansysem-agent-bridge` together to `0.5.0a1`.

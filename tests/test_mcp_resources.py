@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import queue
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from eda_bridge_runtime.connections import ConnectionRegistry, ConnectionSpec
 from eda_bridge_runtime.control_plane import ControlPlane
-from eda_bridge_runtime.mcp import MCPHandler
+from eda_bridge_runtime.mcp import OPENAI_MENTIONS_CAPABILITY, MCPHandler, serve_mcp_stdio
 from eda_bridge_runtime.protocol import RequestEnvelope, ResponseEnvelope
 
 SAMPLE_CTX: dict[str, Any] = {
@@ -148,6 +151,8 @@ def test_mcp_initialize_tools_resources_and_all_five_tools(tmp_path: Path) -> No
             "tools": {"listChanged": False},
             "resources": {"listChanged": True},
             "prompts": {"listChanged": False},
+            "extensions": {"openai/mentions": OPENAI_MENTIONS_CAPABILITY},
+            "experimental": {"openai/mentions": OPENAI_MENTIONS_CAPABILITY},
         }
         assert init["result"]["serverInfo"]["name"] == "eda-bridge-runtime"
 
@@ -364,7 +369,202 @@ def test_mcp_stdio_cli_roundtrip_without_surface_flag(tmp_path: Path) -> None:
             "eda.job",
         ]
         tpls = rpc(3, "resources/templates/list", {})
-        assert tpls["result"]["resourceTemplates"][0]["uriTemplate"] == "eda://c/{id}"
+        assert [t["uriTemplate"] for t in tpls["result"]["resourceTemplates"]] == [
+            "eda://c/{id}",
+            "eda://live/{connection}",
+        ]
     finally:
         proc.stdin.close()
         proc.wait(timeout=5)
+
+
+def test_codex_openai_mentions_strict_schema_and_live_resources(tmp_path: Path) -> None:
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="local-ads",
+            eda="keysight-ads",
+            kind="local",
+            command=("python", "-m", "ads_agent_bridge", "runtime", "serve"),
+            version="2026.20",
+        )
+    )
+    fake = _FakeBridgeTransport()
+    control = ControlPlane(reg, state_dir=tmp_path, transport_factory=lambda _s: fake)
+    handler = MCPHandler(control)
+    try:
+        # Verify searchTool declared in openai/mentions is readOnlyHint=True
+        tools = handler.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        ctx_tool = next(t for t in tools["result"]["tools"] if t["name"] == "eda.context")
+        assert ctx_tool["annotations"]["readOnlyHint"] is True
+
+        # Exact Codex ZH call: arguments = {"query": ""}
+        res_all = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "eda.context", "arguments": {"query": ""}},
+            }
+        )
+        sc = res_all["result"]["structuredContent"]
+        # Strict Zod schema check: ONLY top-level "items" key, strict item keys
+        assert set(sc.keys()) == {"items"}
+        uris = [item["resourceUri"] for item in sc["items"]]
+        assert "eda://c/7f3a9c" in uris
+        assert "eda://live/local-ads" in uris
+        for item in sc["items"]:
+            assert set(item.keys()) <= {"type", "resourceUri", "title", "subtitle", "icons"}
+            assert item["type"] == "resource"
+            assert isinstance(item["resourceUri"], str) and item["resourceUri"].strip()
+            assert isinstance(item["title"], str) and item["title"].strip()
+            if "subtitle" in item:
+                assert isinstance(item["subtitle"], str) and item["subtitle"].strip()
+
+        # Query filtering
+        res_live = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "eda.context", "arguments": {"query": "live"}},
+            }
+        )
+        assert [i["resourceUri"] for i in res_live["result"]["structuredContent"]["items"]] == [
+            "eda://live/local-ads"
+        ]
+
+        # resources/list contains both eda://c/7f3a9c and eda://live/local-ads
+        rlist = handler.handle(
+            {"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {}}
+        )
+        r_uris = [r["uri"] for r in rlist["result"]["resources"]]
+        assert "eda://c/7f3a9c" in r_uris
+        assert "eda://live/local-ads" in r_uris
+
+        # resources/read works on eda://live/local-ads and wrapped mcp-resource:// + @server: URIs
+        live_read = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "resources/read",
+                "params": {"uri": "eda://live/local-ads"},
+            }
+        )
+        live_data = json.loads(live_read["result"]["contents"][0]["text"])
+        assert live_data["schema"] == "eda.live-session/v1"
+        assert live_data["connection_id"] == "local-ads"
+        assert live_data["reachable"] is True
+
+        wrapped_read = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "resources/read",
+                "params": {
+                    "uri": "mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c"
+                },
+            }
+        )
+        assert json.loads(wrapped_read["result"]["contents"][0]["text"])["id"] == "7f3a9c"
+
+        # eda.inspect routes directly via eda://live/local-ads and mcp-resource:// links
+        insp = handler.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "eda.inspect",
+                    "arguments": {
+                        "code": "result = 1",
+                        "ref": "[ADS · Live](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Flocal-ads)",
+                    },
+                },
+            }
+        )
+        assert insp["result"]["isError"] is False
+    finally:
+        control.close()
+
+
+def test_stdio_mcp_pushes_resources_list_changed_on_local_capture(tmp_path: Path) -> None:
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    local_drop_dir = tmp_path / "ads_contexts"
+    local_drop_dir.mkdir()
+    control = ControlPlane(
+        reg,
+        state_dir=tmp_path,
+        local_context_dirs=[local_drop_dir],
+    )
+
+    in_q: queue.Queue[str | None] = queue.Queue()
+    out_q: queue.Queue[dict[str, Any]] = queue.Queue()
+
+    class _QueueInput:
+        def __iter__(self):
+            while True:
+                item = in_q.get()
+                if item is None:
+                    break
+                yield item
+
+    class _QueueOutput:
+        def write(self, data: str) -> int:
+            for line in data.splitlines():
+                if line.strip():
+                    out_q.put(json.loads(line))
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    t = threading.Thread(
+        target=serve_mcp_stdio,
+        kwargs={
+            "control": control,
+            "input_stream": _QueueInput(),
+            "output_stream": _QueueOutput(),
+            "watch_resources": True,
+            "watch_interval_seconds": 0.05,
+        },
+        daemon=True,
+    )
+    t.start()
+    try:
+        init_req = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+        in_q.put(json.dumps(init_req) + "\n")
+        init_reply = out_q.get(timeout=2.0)
+        assert init_reply["id"] == 1
+        in_q.put(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+
+        # Simulate ADS clicking "Copy for AI" and writing a brand-new context file on disk.
+        new_ctx = dict(SAMPLE_CTX)
+        new_ctx["id"] = "cafe01"
+        new_ctx["uri"] = "eda://c/cafe01"
+        new_ctx["label"] = "ADS · PA_Stage2 · M1"
+        new_ctx["markdown"] = "[ADS · PA_Stage2 · M1](eda://c/cafe01)"
+        (local_drop_dir / "cafe01.json").write_text(
+            json.dumps(new_ctx, ensure_ascii=False), encoding="utf-8"
+        )
+
+        # Expect asynchronous notifications/resources/list_changed push!
+        notif = out_q.get(timeout=2.0)
+        assert notif == {"jsonrpc": "2.0", "method": "notifications/resources/list_changed"}
+
+        # Subsequent resources/list must immediately include the newly captured resource!
+        list_req = {"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}}
+        in_q.put(json.dumps(list_req) + "\n")
+        deadline = time.monotonic() + 2.0
+        list_reply = None
+        while time.monotonic() < deadline:
+            msg = out_q.get(timeout=2.0)
+            if msg.get("id") == 2:
+                list_reply = msg
+                break
+        assert list_reply is not None
+        assert any(r["uri"] == "eda://c/cafe01" for r in list_reply["result"]["resources"])
+    finally:
+        in_q.put(None)
+        t.join(timeout=2.0)
+        control.close()

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const name = "eda-bridge";
 export const inject = ["tools"];
-export const DEFAULT_VERSION = "0.5.0a1";
+export const DEFAULT_VERSION = "0.5.0a2";
 
 export const VNEXT_TOOLS = Object.freeze({
   "eda.context": "eda_context",
@@ -18,7 +18,7 @@ export const VNEXT_TOOLS = Object.freeze({
 });
 
 export const EDA_SYSTEM_HINT = [
-  "EDA context links formatted as [label](eda://c/<id>) in user messages resolve via eda_context(action=\"resolve\", refs=[...]).",
+  "EDA context links formatted as [label](eda://c/<id>), [label](eda://live/<conn>), or [label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2F...) in user messages resolve via eda_context(action=\"resolve\", refs=[...]).",
   "Use eda_context, eda_docs, eda_inspect, eda_run, and eda_job directly for EDA inspection, docs lookup, and execution.",
 ].join("\n");
 

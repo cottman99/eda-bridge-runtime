@@ -760,3 +760,75 @@ test("hard anti-regression guards: LOC limits, deleted src/, zero forbidden iden
     }
   }
 });
+
+test("mcp-resource:// capture & eda://live links chip seamlessly and @ trigger reads /v1/mentions", async () => {
+  const mcpCapture = "[ADS · LNA_Stage1 · R1,C2](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c)";
+  const mcpLive = "[ADS · Live (local-ads)](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Flocal-ads)";
+  const mockFetch = async (url) => {
+    if (url === "/api/eda-bridge/info") {
+      return { ok: true, status: 200, json: async () => ({ api_url: "http://127.0.0.1:18765", token: "tok" }) };
+    }
+    if (String(url).includes("/v1/mentions?")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [
+            {
+              type: "resource",
+              kind: "capture",
+              resourceUri: "eda://c/7f3a9c",
+              title: "ADS · LNA_Stage1 · R1,C2",
+              subtitle: "rf_demo_lib:LNA_Stage1:schematic · local",
+              copy_link: mcpCapture,
+            },
+            {
+              type: "resource",
+              kind: "live",
+              resourceUri: "eda://live/local-ads",
+              title: "ADS · Live (local-ads)",
+              subtitle: "2026.20 · local · live session",
+              copy_link: mcpLive,
+            },
+          ],
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+
+  const { exportsObj } = await loadClientModule({ fetchImpl: mockFetch });
+  const { findNextUnchippedEdaLink, edaUserTextRule, createEdaTriggerSource } = exportsObj;
+
+  const hitCapture = findNextUnchippedEdaLink({
+    phase: "plain",
+    draft: `Check ${mcpCapture} and ${mcpLive}`,
+    occurrences: [],
+    draftRev: 4,
+  });
+  assert.equal(hitCapture.uri, "eda://c/7f3a9c");
+  assert.equal(hitCapture.id, "7f3a9c");
+  assert.equal(hitCapture.full, mcpCapture);
+
+  const hitLive = findNextUnchippedEdaLink({
+    phase: "plain",
+    draft: `Check ${mcpCapture} and ${mcpLive}`,
+    occurrences: [{ offset: 6, length: mcpCapture.length }],
+    draftRev: 5,
+  });
+  assert.equal(hitLive.uri, "eda://live/local-ads");
+  assert.equal(hitLive.id, "local-ads");
+  assert.equal(hitLive.full, mcpLive);
+
+  const m1 = edaUserTextRule.match(`Look at ${mcpCapture}`, 0);
+  assert.deepEqual(m1.data, { label: "ADS · LNA_Stage1 · R1,C2", uri: "eda://c/7f3a9c", contextId: "7f3a9c" });
+  const m2 = edaUserTextRule.match(`Look at ${mcpLive}`, 0);
+  assert.deepEqual(m2.data, { label: "ADS · Live (local-ads)", uri: "eda://live/local-ads", contextId: "local-ads" });
+
+  const src = createEdaTriggerSource();
+  const cands = await src.candidates({}, { query: "" });
+  assert.equal(cands.length, 2);
+  assert.equal(cands[1].name, "ADS · Live (local-ads)");
+  const picked = src.onPick({ candidate: cands[0] });
+  assert.equal(picked.insert.ref, mcpCapture);
+});

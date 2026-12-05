@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
 from ._version import __version__
 from .connections import ConnectionRegistry
-from .context_store import extract_eda_ids
-from .control_plane import ControlPlane
+from .context_store import parse_eda_resource_uri
+from .control_plane import ControlPlane, _eda_display_prefix
 
 MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26")
 MCP_SERVER_INFO: dict[str, str] = {"name": "eda-bridge-runtime", "version": __version__}
+OPENAI_MENTIONS_CAPABILITY: dict[str, str] = {
+    "searchTool": "eda.context",
+    "searchHint": "Search live ADS / AnsysEM sessions & captures",
+}
 
 _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
@@ -33,18 +39,26 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "eda.context",
         "title": "Resolve & Discover EDA Contexts",
         "description": (
-            "Resolve eda://c/<id> context references (accepting bare IDs, URIs, or Markdown "
-            "links), list recent captured contexts, or inspect configured local/SSH EDA "
-            "connections."
+            "Resolve eda://c/<id>, eda://live/<conn>, mcp-resource://, or @server:eda:// "
+            "context references, search live sessions & captures for @ mentions, list recent "
+            "captured contexts, or inspect configured local/SSH EDA connections."
         ),
         "inputSchema": _obj_schema(
             {
                 "action": {
                     "type": "string",
-                    "enum": ["resolve", "recent", "connections"],
+                    "enum": ["resolve", "recent", "connections", "search"],
                     "description": (
-                        "Operation mode: resolve refs, list recent contexts, or inspect"
-                        " connections."
+                        "Operation mode: resolve refs, search mentions, list recent contexts, "
+                        "or inspect connections."
+                    ),
+                },
+                "query": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "description": (
+                        "Search query across recent EDA captures and live sessions "
+                        "(used by action='search' and native @ mention pickers)."
                     ),
                 },
                 "refs": {
@@ -52,7 +66,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "items": {"type": "string"},
                     "maxItems": 32,
                     "description": (
-                        "Context IDs, eda://c/<id> URIs, or Markdown [label](eda://c/<id>) links."
+                        "Context IDs, eda://c/<id>, eda://live/<conn>, mcp-resource://, "
+                        "@server:eda://, or Markdown links."
                     ),
                 },
                 "connection": {
@@ -257,7 +272,15 @@ MCP_RESOURCE_TEMPLATES: list[dict[str, Any]] = [
         "name": "EDA Context Reference",
         "description": "Resolve one captured eda.context-ref/v1 JSON payload by short ID.",
         "mimeType": "application/json",
-    }
+    },
+    {
+        "uriTemplate": "eda://live/{connection}",
+        "name": "Live EDA Session",
+        "description": (
+            "Inspect live status and recent captures for one configured EDA bridge connection."
+        ),
+        "mimeType": "application/json",
+    },
 ]
 
 _STATIC_RESOURCES: list[dict[str, Any]] = [
@@ -326,6 +349,12 @@ class MCPHandler:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": True},
                         "prompts": {"listChanged": False},
+                        "extensions": {
+                            "openai/mentions": dict(OPENAI_MENTIONS_CAPABILITY),
+                        },
+                        "experimental": {
+                            "openai/mentions": dict(OPENAI_MENTIONS_CAPABILITY),
+                        },
                     },
                     "serverInfo": MCP_SERVER_INFO,
                 },
@@ -370,13 +399,14 @@ class MCPHandler:
         return _jsonrpc_error(req_id, -32601, f"method not found: {method}")
 
     def _list_resources(self) -> list[dict[str, Any]]:
-        resources: list[dict[str, Any]] = list(_STATIC_RESOURCES)
+        resources: list[dict[str, Any]] = []
         for item in self.control.list_recent_contexts(limit=20, refresh=False):
             uri = str(item.get("uri") or f"eda://c/{item.get('id', '')}")
             label = str(item.get("label") or uri)
             desc_parts = [
                 str(item.get("eda") or "").strip(),
                 str(item.get("design_or_cellview") or "").strip(),
+                str(item.get("hostname") or "").strip(),
             ]
             desc = " · ".join(p for p in desc_parts if p)
             resources.append(
@@ -387,21 +417,43 @@ class MCPHandler:
                     "mimeType": "application/json",
                 }
             )
+        for spec in self.control.registry.list():
+            prefix = _eda_display_prefix(spec.eda, host=spec.host if spec.kind == "ssh" else None)
+            title = f"{prefix} · Live ({spec.connection_id})"
+            desc_parts = [
+                str(spec.version or "").strip(),
+                str(spec.host if spec.kind == "ssh" else "local").strip(),
+                "live EDA session",
+            ]
+            resources.append(
+                {
+                    "uri": f"eda://live/{spec.connection_id}",
+                    "name": title,
+                    "description": " · ".join(p for p in desc_parts if p),
+                    "mimeType": "application/json",
+                }
+            )
+        resources.extend(_STATIC_RESOURCES)
         return resources
 
     def _handle_resource_read(self, req_id: Any, params: Mapping[str, Any]) -> dict[str, Any]:
-        uri = str(params.get("uri") or "").strip()
-        if not uri:
+        raw_uri = str(params.get("uri") or "").strip()
+        if not raw_uri:
             return _jsonrpc_error(req_id, -32602, "uri is required")
 
-        if uri == "eda://recent":
+        parsed = parse_eda_resource_uri(raw_uri)
+        if parsed is None:
+            return _jsonrpc_error(req_id, -32002, f"unknown resource URI: {raw_uri}")
+
+        kind, key = parsed
+        if kind == "recent":
             payload = {"contexts": self.control.list_recent_contexts(limit=20, refresh=False)}
             return _jsonrpc_result(
                 req_id,
                 {
                     "contents": [
                         {
-                            "uri": uri,
+                            "uri": "eda://recent",
                             "mimeType": "application/json",
                             "text": json.dumps(payload, ensure_ascii=False, indent=2),
                         }
@@ -409,14 +461,14 @@ class MCPHandler:
                 },
             )
 
-        if uri == "eda://connections":
+        if kind == "connections":
             payload = {"connections": self.control.list_connections(probe=True)}
             return _jsonrpc_result(
                 req_id,
                 {
                     "contents": [
                         {
-                            "uri": uri,
+                            "uri": "eda://connections",
                             "mimeType": "application/json",
                             "text": json.dumps(payload, ensure_ascii=False, indent=2),
                         }
@@ -424,13 +476,28 @@ class MCPHandler:
                 },
             )
 
-        if uri.startswith("eda://c/"):
-            ids = extract_eda_ids(uri)
-            if not ids:
-                return _jsonrpc_error(req_id, -32602, f"invalid context resource URI: {uri}")
-            res = self.control.resolve_contexts(ids)
+        if kind == "live":
+            try:
+                live_payload = self.control.resolve_live_connection(key)
+            except KeyError:
+                return _jsonrpc_error(req_id, -32002, f"live connection not found: {raw_uri}")
+            return _jsonrpc_result(
+                req_id,
+                {
+                    "contents": [
+                        {
+                            "uri": live_payload["uri"],
+                            "mimeType": "application/json",
+                            "text": json.dumps(live_payload, ensure_ascii=False, indent=2),
+                        }
+                    ]
+                },
+            )
+
+        if kind == "context":
+            res = self.control.resolve_contexts([key])
             if not res["contexts"]:
-                return _jsonrpc_error(req_id, -32002, f"resource not found: {uri}")
+                return _jsonrpc_error(req_id, -32002, f"resource not found: {raw_uri}")
             ctx = res["contexts"][0]
             return _jsonrpc_result(
                 req_id,
@@ -445,7 +512,7 @@ class MCPHandler:
                 },
             )
 
-        return _jsonrpc_error(req_id, -32002, f"unknown resource URI: {uri}")
+        return _jsonrpc_error(req_id, -32002, f"unknown resource URI: {raw_uri}")
 
     def _handle_tool_call(self, req_id: Any, params: Mapping[str, Any]) -> dict[str, Any]:
         name = str(params.get("name") or "")
@@ -457,13 +524,26 @@ class MCPHandler:
 
         try:
             if name == "eda.context":
-                data = self.control.context(
-                    action=args.get("action"),
-                    refs=args.get("refs"),
-                    connection=args.get("connection"),
-                    include_manifest=bool(args.get("include_manifest", False)),
-                    limit=int(args.get("limit", 20)),
+                raw_action = args.get("action")
+                is_mention_search = (
+                    str(raw_action or "").strip().lower() == "search"
+                    or (raw_action is None and "query" in args and not args.get("refs"))
                 )
+                if is_mention_search:
+                    items = self.control.search_mentions(
+                        query=str(args.get("query") or ""),
+                        limit=int(args.get("limit", 15)),
+                    )
+                    # Strictly {"items": [...]} to satisfy Codex openai/mentions strict Zod schema.
+                    data = {"items": items}
+                else:
+                    data = self.control.context(
+                        action=raw_action,
+                        refs=args.get("refs"),
+                        connection=args.get("connection"),
+                        include_manifest=bool(args.get("include_manifest", False)),
+                        limit=int(args.get("limit", 20)),
+                    )
             elif name == "eda.docs":
                 data = self.control.docs(
                     action=str(args.get("action") or "query"),
@@ -537,18 +617,64 @@ def serve_mcp_stdio(
     control: ControlPlane | None = None,
     input_stream: TextIO | None = None,
     output_stream: TextIO | None = None,
+    watch_resources: bool = True,
+    watch_interval_seconds: float = 0.8,
 ) -> None:
-    """Serve the unified MCP JSON-RPC 2.0 server over stdio."""
+    """Serve the unified MCP JSON-RPC 2.0 server over stdio with live list_changed push."""
     owned = control is None
     active_control = control or ControlPlane(registry=registry)
     handler = MCPHandler(active_control)
     in_stream = input_stream or sys.stdin
     out_stream = output_stream or sys.stdout
+    write_lock = threading.Lock()
+    stop_event = threading.Event()
+    initialized_event = threading.Event()
+    watcher: threading.Thread | None = None
+
+    def _emit(payload: Mapping[str, Any]) -> bool:
+        encoded = json.dumps(payload, ensure_ascii=False) + "\n"
+        with write_lock:
+            try:
+                out_stream.write(encoded)
+                out_stream.flush()
+                return True
+            except (BrokenPipeError, OSError, ValueError):
+                return False
+
+    def _watch_loop() -> None:
+        last_fp: tuple[Any, ...] | None = None
+        while not stop_event.wait(max(0.05, float(watch_interval_seconds))):
+            if not initialized_event.is_set():
+                continue
+            if last_fp is None:
+                last_fp = baseline_fp[0]
+            try:
+                fp = active_control.resource_fingerprint()
+            except Exception:
+                continue
+            if last_fp is None:
+                last_fp = fp
+                continue
+            if fp != last_fp:
+                last_fp = fp
+                if not _emit({"jsonrpc": "2.0", "method": "notifications/resources/list_changed"}):
+                    break
+
+    baseline_fp: list[tuple[Any, ...] | None] = [None]
+    if watch_resources and watch_interval_seconds > 0:
+        watcher = threading.Thread(
+            target=_watch_loop,
+            name="eda-mcp-resource-watcher",
+            daemon=True,
+        )
+        watcher.start()
+
     try:
         for line in in_stream:
             stripped = line.strip()
             if not stripped:
                 continue
+            method = ""
             try:
                 message = json.loads(stripped)
                 if not isinstance(message, Mapping):
@@ -556,12 +682,21 @@ def serve_mcp_stdio(
                         None, -32600, "JSON-RPC message must be an object"
                     )
                 else:
+                    method = str(message.get("method") or "")
                     reply = handler.handle(message)
             except json.JSONDecodeError as exc:
                 reply = _jsonrpc_error(None, -32700, f"parse error: {exc}")
-            if reply is not None:
-                out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
-                out_stream.flush()
+            if reply is not None and not _emit(reply):
+                break
+            if method in {"initialize", "notifications/initialized"} and not (
+                initialized_event.is_set()
+            ):
+                with contextlib.suppress(Exception):
+                    baseline_fp[0] = active_control.resource_fingerprint()
+                initialized_event.set()
     finally:
+        stop_event.set()
+        if watcher is not None:
+            watcher.join(timeout=1.5)
         if owned:
             active_control.close()
