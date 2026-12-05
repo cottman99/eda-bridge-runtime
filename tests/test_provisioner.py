@@ -193,6 +193,13 @@ def test_provision_ssh_host_multi_version_and_manual_overrides(tmp_path: Path) -
     with (
         patch("eda_bridge_runtime.provisioner.probe_ssh_host", return_value=fake_probe),
         patch("eda_bridge_runtime.provisioner._run_ssh", return_value=ok_proc),
+        patch(
+            "eda_bridge_runtime.provisioner.build_stdlib_bundle",
+            return_value=(
+                b"stub",
+                {"packages": ["eda_bridge_runtime", "ads_agent_bridge", "ansysem_agent_bridge"]},
+            ),
+        ),
     ):
         res = provision_ssh_host(
             "rf@rf-cluster",
