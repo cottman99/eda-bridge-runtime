@@ -461,9 +461,7 @@ def test_codex_openai_mentions_strict_schema_and_live_resources(tmp_path: Path) 
                 "jsonrpc": "2.0",
                 "id": 6,
                 "method": "resources/read",
-                "params": {
-                    "uri": "mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c"
-                },
+                "params": {"uri": "mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c"},
             }
         )
         assert json.loads(wrapped_read["result"]["contents"][0]["text"])["id"] == "7f3a9c"

@@ -525,9 +525,8 @@ class MCPHandler:
         try:
             if name == "eda.context":
                 raw_action = args.get("action")
-                is_mention_search = (
-                    str(raw_action or "").strip().lower() == "search"
-                    or (raw_action is None and "query" in args and not args.get("refs"))
+                is_mention_search = str(raw_action or "").strip().lower() == "search" or (
+                    raw_action is None and "query" in args and not args.get("refs")
                 )
                 if is_mention_search:
                     items = self.control.search_mentions(
@@ -686,13 +685,17 @@ def serve_mcp_stdio(
                     reply = handler.handle(message)
             except json.JSONDecodeError as exc:
                 reply = _jsonrpc_error(None, -32700, f"parse error: {exc}")
+            if method == "initialize" and baseline_fp[0] is None:
+                with contextlib.suppress(Exception):
+                    baseline_fp[0] = active_control.resource_fingerprint()
             if reply is not None and not _emit(reply):
                 break
             if method in {"initialize", "notifications/initialized"} and not (
                 initialized_event.is_set()
             ):
-                with contextlib.suppress(Exception):
-                    baseline_fp[0] = active_control.resource_fingerprint()
+                if baseline_fp[0] is None:
+                    with contextlib.suppress(Exception):
+                        baseline_fp[0] = active_control.resource_fingerprint()
                 initialized_event.set()
     finally:
         stop_event.set()
