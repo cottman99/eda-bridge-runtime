@@ -7,8 +7,8 @@ description: Operate local or remote EDA targets using the unified 5-tool MCP su
 
 Use the 5 unified MCP tools and MCP Resources for EDA inspection, documentation lookup, reversible live edits, and detached solves:
 
-1. **Resolve `eda://c/<id>` References First**
-   - Whenever the user pastes Markdown context links like `[ADS · LNA_Stage1 · R1,C2](eda://c/7f3a9c)` or bare URIs `eda://c/7f3a9c`, resolve them via `eda.context(action="resolve", refs=[...])` or MCP Resource `resources/read("eda://c/7f3a9c")` before acting.
+1. **Resolve EDA Context References First**
+   - Whenever the user pastes or `@`-mentions EDA links (`[label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`, `[label](eda://c/<id>)`, `eda://live/<conn>`, or `@eda-bridge-runtime:eda://...`), resolve them via `eda.context(action="resolve", refs=[...])` or MCP Resource `resources/read` before acting.
    - Discover available targets via `eda.context(action="connections")` (or `eda://connections`) and recently captured contexts via `eda.context(action="recent")` (or `eda://recent`).
    - Pass `include_manifest=true` only when a full design manifest is needed.
 

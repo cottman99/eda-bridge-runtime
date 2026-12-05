@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import secrets
 import sqlite3
 import threading
+import urllib.parse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -16,13 +18,40 @@ from .protocol import utc_now
 from .resources import runtime_home
 
 CONTEXT_REF_SCHEMA = "eda.context-ref/v1"
+DEFAULT_MCP_SERVER_NAME = "eda-bridge-runtime"
+DEFAULT_COPY_LINK_FORMAT = "mcp-resource"
+VALID_COPY_LINK_FORMATS: tuple[str, ...] = ("mcp-resource", "eda", "at")
+
 EDA_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((eda://c/([a-z0-9]{6,16}))\)")
 EDA_URI_RE = re.compile(r"\beda://c/([a-z0-9]{6,16})\b")
+EDA_LIVE_URI_RE = re.compile(r"\beda://live/([A-Za-z0-9._-]+)")
+MCP_RESOURCE_LINK_RE = re.compile(
+    r"\[([^\]\n]+)\]\((mcp-resource://([^/\s)]+)/([^\s)?]+)(?:\?[^\s)]*)?)\)"
+)
+MCP_RESOURCE_URI_RE = re.compile(r"\bmcp-resource://([^/\s)]+)/([^\s)?]+)(?:\?[^\s)]*)?")
+AT_MENTION_URI_RE = re.compile(
+    r"(?:^|[\s\u3002\u3001\uFF0C\uFF1F\uFF01])@([^\s:]+):(eda://(?:c/[a-z0-9]{6,16}|live/[A-Za-z0-9._-]+|recent|connections))\b"
+)
 EDA_ID_RE = re.compile(r"^[a-z0-9]{6,16}$")
+LIVE_CONN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 VALID_SCOPES: frozenset[str] = frozenset(
     {"selection", "design", "workspace", "project", "branch", "dds"}
 )
+
+
+def default_mcp_server_name() -> str:
+    """Return the configured MCP server name used for mcp-resource:// and @server:uri links."""
+    raw = os.environ.get("EDA_MCP_SERVER_NAME", "").strip()
+    return raw or DEFAULT_MCP_SERVER_NAME
+
+
+def default_copy_link_format() -> str:
+    """Return the configured default copy-link format ('mcp-resource', 'eda', or 'at')."""
+    raw = os.environ.get("EDA_COPY_LINK_FORMAT", "").strip().lower()
+    if raw in VALID_COPY_LINK_FORMATS:
+        return raw
+    return DEFAULT_COPY_LINK_FORMAT
 
 
 def default_contexts_db_path() -> Path:
@@ -34,8 +63,58 @@ def mint_context_id() -> str:
     return secrets.token_hex(3)
 
 
+def _unwrap_resource_uri(raw: str) -> str:
+    """Unwrap Markdown links, @server:uri mentions, and mcp-resource://<server>/<encoded>."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    md_mcp = MCP_RESOURCE_LINK_RE.fullmatch(text)
+    if md_mcp is not None:
+        return urllib.parse.unquote(md_mcp.group(4)).strip()
+    md_eda = EDA_LINK_RE.fullmatch(text)
+    if md_eda is not None:
+        return md_eda.group(2).strip()
+    if text.startswith("[") and text.endswith(")") and "](" in text:
+        href = text.rsplit("](", 1)[1][:-1].strip()
+        if href:
+            text = href
+    mcp_match = MCP_RESOURCE_URI_RE.fullmatch(text)
+    if mcp_match is not None:
+        return urllib.parse.unquote(mcp_match.group(2)).strip()
+    at_match = AT_MENTION_URI_RE.fullmatch(text)
+    if at_match is not None:
+        return at_match.group(2).strip()
+    if text.startswith("@") and ":eda://" in text:
+        return text.split(":", 1)[1].strip()
+    return text
+
+
+def parse_eda_resource_uri(raw: str) -> tuple[str, str] | None:
+    """Parse one canonical, mcp-resource://, @server:, or Markdown EDA resource reference.
+
+    Returns ``("context", cid)``, ``("live", connection_id)``, ``("recent", "")``,
+    ``("connections", "")``, or ``None`` if unrecognized.
+    """
+    inner = _unwrap_resource_uri(raw)
+    if not inner:
+        return None
+    if inner == "eda://recent":
+        return ("recent", "")
+    if inner == "eda://connections":
+        return ("connections", "")
+    if inner.startswith("eda://c/"):
+        cid = inner[len("eda://c/") :].strip().lower()
+        return ("context", cid) if EDA_ID_RE.fullmatch(cid) else None
+    if inner.startswith("eda://live/"):
+        conn_id = urllib.parse.unquote(inner[len("eda://live/") :]).strip()
+        return ("live", conn_id) if LIVE_CONN_RE.fullmatch(conn_id) else None
+    if EDA_ID_RE.fullmatch(inner.lower()):
+        return ("context", inner.lower())
+    return None
+
+
 def extract_eda_ids(text_or_refs: str | Sequence[str]) -> list[str]:
-    """Extract deduplicated canonical context IDs from bare IDs, URIs, or Markdown links."""
+    """Extract deduplicated canonical context IDs from bare IDs, URIs, @mentions, or links."""
     if isinstance(text_or_refs, str):
         items: Sequence[str] = [text_or_refs]
     elif isinstance(text_or_refs, Sequence):
@@ -60,14 +139,69 @@ def extract_eda_ids(text_or_refs: str | Sequence[str]) -> list[str]:
             _add(text)
             continue
         matched_any = False
+        # Preserve left-to-right order across all supported URI and link syntaxes.
+        hits: list[tuple[int, str]] = []
         for match in EDA_LINK_RE.finditer(text):
-            _add(match.group(3))
-            matched_any = True
+            hits.append((match.start(), match.group(3)))
+        for match in MCP_RESOURCE_URI_RE.finditer(text):
+            inner = urllib.parse.unquote(match.group(2)).strip()
+            if inner.startswith("eda://c/"):
+                cid = inner[len("eda://c/") :].strip().lower()
+                if EDA_ID_RE.fullmatch(cid):
+                    hits.append((match.start(), cid))
+        for match in AT_MENTION_URI_RE.finditer(text):
+            inner = match.group(2).strip()
+            if inner.startswith("eda://c/"):
+                cid = inner[len("eda://c/") :].strip().lower()
+                if EDA_ID_RE.fullmatch(cid):
+                    hits.append((match.start(), cid))
         for match in EDA_URI_RE.finditer(text):
-            _add(match.group(1))
+            hits.append((match.start(), match.group(1)))
+        hits.sort(key=lambda pair: pair[0])
+        for _, cid in hits:
+            _add(cid)
             matched_any = True
         if not matched_any and EDA_ID_RE.fullmatch(text.lower()):
             _add(text.lower())
+    return found
+
+
+def extract_live_connections(text_or_refs: str | Sequence[str]) -> list[str]:
+    """Extract deduplicated live connection IDs from eda://live/<conn>, mcp-resource://, or @."""
+    if isinstance(text_or_refs, str):
+        items: Sequence[str] = [text_or_refs]
+    elif isinstance(text_or_refs, Sequence):
+        items = text_or_refs
+    else:
+        raise TypeError("text_or_refs must be a string or sequence of strings")
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(conn_id: str) -> None:
+        norm = urllib.parse.unquote(conn_id).strip()
+        if norm and norm not in seen and LIVE_CONN_RE.fullmatch(norm):
+            seen.add(norm)
+            found.append(norm)
+
+    for raw in items:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        hits: list[tuple[int, str]] = []
+        for match in MCP_RESOURCE_URI_RE.finditer(text):
+            inner = urllib.parse.unquote(match.group(2)).strip()
+            if inner.startswith("eda://live/"):
+                hits.append((match.start(), inner[len("eda://live/") :]))
+        for match in AT_MENTION_URI_RE.finditer(text):
+            inner = match.group(2).strip()
+            if inner.startswith("eda://live/"):
+                hits.append((match.start(), inner[len("eda://live/") :]))
+        for match in EDA_LIVE_URI_RE.finditer(text):
+            hits.append((match.start(), match.group(1)))
+        hits.sort(key=lambda pair: pair[0])
+        for _, conn_id in hits:
+            _add(conn_id)
     return found
 
 
@@ -105,6 +239,13 @@ def build_context_label(
     return " · ".join(parts)
 
 
+def _sanitize_label(label: str) -> str:
+    text = str(label or "").strip()
+    if "]" in text or "\n" in text or "\r" in text:
+        text = text.replace("]", ")").replace("\r", " ").replace("\n", " ").strip()
+    return text or "EDA"
+
+
 def format_markdown_link(
     context_id: str,
     label: str | None = None,
@@ -118,7 +259,7 @@ def format_markdown_link(
     cid = str(context_id or "").strip().lower()
     if not EDA_ID_RE.fullmatch(cid):
         raise ValueError(f"invalid context id: {context_id!r}")
-    effective_label = (
+    effective_label = _sanitize_label(
         str(label).strip()
         if label is not None and str(label).strip()
         else build_context_label(
@@ -128,9 +269,85 @@ def format_markdown_link(
             host=host,
         )
     )
-    if "]" in effective_label or "\n" in effective_label:
-        effective_label = effective_label.replace("]", ")").replace("\n", " ").strip()
     return f"[{effective_label}](eda://c/{cid})"
+
+
+def format_resource_copy_link(
+    uri: str,
+    label: str,
+    *,
+    fmt: str | None = None,
+    server_name: str | None = None,
+) -> str:
+    """Format an EDA resource URI for clipboard copy across native Agent clients.
+
+    Formats:
+    - ``mcp-resource`` (default): ``[label](mcp-resource://<server>/<encodedUri>)``
+      -> collapses into a native inline capsule in Codex App, Codex VS Code, and DSH.
+    - ``eda``: ``[label](eda://...)`` (shortest link)
+    - ``at``: ``@<server>:eda://...`` (auto-read paste in Claude Code CLI & Gemini CLI)
+    """
+    clean_uri = str(uri or "").strip()
+    if not clean_uri:
+        raise ValueError("resource uri is required")
+    effective_label = _sanitize_label(label)
+    eff_fmt = (fmt or default_copy_link_format()).strip().lower()
+    if eff_fmt not in VALID_COPY_LINK_FORMATS:
+        eff_fmt = DEFAULT_COPY_LINK_FORMAT
+    eff_server = (server_name or default_mcp_server_name()).strip() or DEFAULT_MCP_SERVER_NAME
+    if eff_fmt == "eda":
+        return f"[{effective_label}]({clean_uri})"
+    if eff_fmt == "at":
+        return f"@{eff_server}:{clean_uri}"
+    encoded_server = urllib.parse.quote(eff_server, safe="")
+    encoded_uri = urllib.parse.quote(clean_uri, safe="")
+    return f"[{effective_label}](mcp-resource://{encoded_server}/{encoded_uri})"
+
+
+def format_copy_link(
+    context_id: str,
+    label: str | None = None,
+    *,
+    fmt: str | None = None,
+    server_name: str | None = None,
+    eda_prefix: str | None = None,
+    design_or_cell: str | None = None,
+    selection_summary: str = "",
+    host: str | None = None,
+) -> str:
+    """Format one captured context ID for clipboard copy."""
+    cid = str(context_id or "").strip().lower()
+    if not EDA_ID_RE.fullmatch(cid):
+        raise ValueError(f"invalid context id: {context_id!r}")
+    effective_label = _sanitize_label(
+        str(label).strip()
+        if label is not None and str(label).strip()
+        else build_context_label(
+            eda_prefix or "EDA",
+            design_or_cell or "design",
+            selection_summary=selection_summary,
+            host=host,
+        )
+    )
+    return format_resource_copy_link(
+        f"eda://c/{cid}", effective_label, fmt=fmt, server_name=server_name
+    )
+
+
+def format_live_copy_link(
+    connection_id: str,
+    label: str,
+    *,
+    fmt: str | None = None,
+    server_name: str | None = None,
+) -> str:
+    """Format one live connection resource ``eda://live/<connection_id>`` for clipboard copy."""
+    conn_id = str(connection_id or "").strip()
+    if not LIVE_CONN_RE.fullmatch(conn_id):
+        raise ValueError(f"invalid connection id: {connection_id!r}")
+    return format_resource_copy_link(
+        f"eda://live/{conn_id}", label, fmt=fmt, server_name=server_name
+    )
 
 
 def validate_context_ref(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -156,7 +373,12 @@ def validate_context_ref(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     markdown = str(payload.get("markdown") or "").strip()
     link_match = EDA_LINK_RE.fullmatch(markdown)
-    if not link_match or link_match.group(2) != expected_uri:
+    mcp_match = MCP_RESOURCE_LINK_RE.fullmatch(markdown)
+    valid_markdown = bool(
+        (link_match and link_match.group(2) == expected_uri)
+        or (mcp_match and urllib.parse.unquote(mcp_match.group(4)).strip() == expected_uri)
+    )
+    if not valid_markdown:
         raise ValueError(f"context markdown {markdown!r} does not match canonical link format")
 
     eda = str(payload.get("eda") or "").strip()
@@ -357,6 +579,21 @@ class ContextStore:
     def latest_for_connection(self, connection_id: str) -> dict[str, Any] | None:
         items = self.list_recent(limit=1, connection_id=connection_id)
         return items[0] if items else None
+
+    def revision_token(self) -> tuple[int, str, int]:
+        """Return a fast `(count, max_updated_at, file_mtime_ns)` revision token."""
+        mtime_ns = 0
+        try:
+            mtime_ns = int(self.path.stat().st_mtime_ns)
+        except OSError:
+            mtime_ns = 0
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS latest FROM contexts"
+            ).fetchone()
+            cnt = int(row["cnt"] or 0) if row is not None else 0
+            latest = str(row["latest"] or "") if row is not None else ""
+        return (cnt, latest, mtime_ns)
 
     def prune(self, *, keep: int = 200) -> int:
         bounded = max(0, int(keep))

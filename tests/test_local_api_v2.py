@@ -149,7 +149,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
-        assert health["version"] == "0.5.0a1"
+        assert health["version"] == "0.5.0a2"
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:
@@ -273,10 +273,47 @@ def test_opt_in_remote_clipboard_mirror_never_clobbers_on_first_tick(tmp_path: P
         assert control.mirror_remote_clipboard_once() == []
         assert copied == []
 
-        # Tick 2 sees a newly captured context and mirrors its Markdown link!
+        # Tick 2 sees a newly captured context and mirrors its capsule-ready copy link!
         mirrored = control.mirror_remote_clipboard_once()
         assert len(mirrored) == 1
         assert mirrored[0]["id"] == "bb2222"
-        assert copied == ["[HFSS@lab-gpu · PatchAnt · Port1](eda://c/bb2222)"]
+        assert copied == [
+            "[HFSS@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fbb2222)"
+        ]
+        assert mirrored[0]["copy_link"] == copied[0]
     finally:
+        control.close()
+
+
+def test_local_api_mentions_endpoint_returns_captures_and_live_connections(tmp_path: Path) -> None:
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="local-ads",
+            eda="keysight-ads",
+            kind="local",
+            command=("python", "-m", "ads_agent_bridge", "runtime", "serve"),
+            version="2026.20",
+        )
+    )
+    stub = _StubTransport(["cc3333"])
+    control = ControlPlane(reg, state_dir=tmp_path, transport_factory=lambda _s: stub)
+    server = LocalAPIServer(control, port=0, token="tok-mentions", state_path=tmp_path / "srv.json")
+    info = server.start(write_state=False)
+    try:
+        req = urllib.request.Request(
+            f"{info['api_url']}/v1/mentions?query=",
+            headers={"Authorization": "Bearer tok-mentions"},
+        )
+        with _no_proxy_opener().open(req, timeout=15) as resp:
+            status = resp.status
+            data = json.loads(resp.read().decode("utf-8"))
+        assert status == 200
+        uris = [item["resourceUri"] for item in data["items"]]
+        assert "eda://c/cc3333" in uris
+        assert "eda://live/local-ads" in uris
+        capture = next(item for item in data["items"] if item["resourceUri"] == "eda://c/cc3333")
+        assert capture["copy_link"].startswith("[HFSS@lab-gpu · PatchAnt · Port1](mcp-resource://")
+    finally:
+        server.stop()
         control.close()

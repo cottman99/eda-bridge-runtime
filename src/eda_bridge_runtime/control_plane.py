@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
+import json
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -11,7 +13,16 @@ from pathlib import Path
 from typing import Any
 
 from .connections import ConnectionRegistry, ConnectionSpec, normalize_eda_name
-from .context_store import CONTEXT_REF_SCHEMA, ContextStore, extract_eda_ids, validate_context_ref
+from .context_store import (
+    CONTEXT_REF_SCHEMA,
+    ContextStore,
+    extract_eda_ids,
+    extract_live_connections,
+    format_copy_link,
+    format_live_copy_link,
+    parse_eda_resource_uri,
+    validate_context_ref,
+)
 from .events import EventBus
 from .job_index import JobIndex
 from .protocol import RequestEnvelope, ResponseEnvelope, new_id
@@ -19,6 +30,43 @@ from .resources import runtime_home
 from .transport import Transport
 
 TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled", "rolled_back"})
+LIVE_SESSION_SCHEMA = "eda.live-session/v1"
+
+
+def _default_local_bridge_context_dirs() -> tuple[Path, ...]:
+    """Return local ADS and AnsysEM context drop directories for zero-RPC live ingestion."""
+    dirs: list[Path] = []
+    ads_data = os.environ.get("ADS_AGENT_DATA_DIR", "").strip()
+    if ads_data:
+        dirs.append(Path(ads_data).expanduser() / "contexts")
+    else:
+        ads_home = os.environ.get("ADS_AGENT_HOME", "").strip()
+        ads_root = Path(ads_home).expanduser() if ads_home else Path.home() / ".ads-agent"
+        dirs.append(ads_root / "contexts")
+
+    aedt_home = os.environ.get("ANSYSEM_AGENT_HOME", "").strip()
+    dirs.append(
+        (Path(aedt_home).expanduser() if aedt_home else Path.home() / ".ansysem-agent") / "contexts"
+    )
+    return tuple(dirs)
+
+
+def _eda_display_prefix(eda: str, *, host: str | None = None) -> str:
+    short = normalize_eda_name(eda) or str(eda or "EDA").strip()
+    mapping = {
+        "ads": "ADS",
+        "dds": "DDS",
+        "hfss": "HFSS",
+        "hfss3dlayout": "HFSS 3D",
+        "aedt": "AEDT",
+        "ansysem": "AnsysEM",
+    }
+    head = mapping.get(short.lower(), short.upper() if short else "EDA")
+    if host and str(host).strip():
+        short_host = str(host).strip().split("@")[-1].split(".")[0]
+        if short_host:
+            return f"{head}@{short_host}"
+    return head
 
 
 class ControlPlane:
@@ -33,6 +81,7 @@ class ControlPlane:
         transport_factory: Callable[[ConnectionSpec], Transport] | None = None,
         clipboard_writer: Callable[[str], bool] | None = None,
         recent_cache_ttl_seconds: float = 1.5,
+        local_context_dirs: Sequence[str | Path] | None = None,
     ) -> None:
         self.registry = registry or ConnectionRegistry()
         self.state_dir = Path(state_dir) if state_dir is not None else runtime_home()
@@ -47,8 +96,17 @@ class ControlPlane:
         self._clipboard_lock = threading.RLock()
         self._recent_cache_ttl = max(0.0, float(recent_cache_ttl_seconds))
         self._recent_cache_at = 0.0
+        self._recent_cache_rev: tuple[int, str, int] | None = None
         self._recent_cache_items: list[dict[str, Any]] = []
         self._recent_cache_lock = threading.RLock()
+        if local_context_dirs is not None:
+            self._local_context_dirs = tuple(Path(p) for p in local_context_dirs)
+        elif state_dir is None:
+            self._local_context_dirs = _default_local_bridge_context_dirs()
+        else:
+            self._local_context_dirs = ()
+        self._local_dir_state: dict[str, tuple[int, int]] = {}
+        self._local_ingest_lock = threading.RLock()
 
     def close(self) -> None:
         with self._transport_lock:
@@ -177,16 +235,93 @@ class ControlPlane:
     # Context Discovery & Resolution
     # ------------------------------------------------------------------
 
+    def _infer_local_connection_id(self, eda: str) -> str | None:
+        short = normalize_eda_name(eda)
+        local_specs = [spec for spec in self.registry.list() if spec.kind == "local"]
+        for spec in local_specs:
+            spec_short = normalize_eda_name(spec.eda)
+            if spec_short == short or (
+                short in {"hfss", "hfss3dlayout", "aedt"}
+                and spec_short in {"ansysem", "aedt", "hfss"}
+            ):
+                return spec.connection_id
+        return None
+
+    def _ingest_local_context_dirs(self, *, max_per_dir: int = 25) -> int:
+        """Ingest newly written local ADS/AnsysEM context JSON files with O(1) stat gating."""
+        if not self._local_context_dirs:
+            return 0
+        ingested = 0
+        with self._local_ingest_lock:
+            for root in self._local_context_dirs:
+                key = str(root)
+                try:
+                    st = root.stat()
+                except OSError:
+                    continue
+                if not root.is_dir():
+                    continue
+                files: list[tuple[int, Path]] = []
+                # Fast mtime + entry count check before reading JSON files.
+                try:
+                    entries = [p for p in root.iterdir() if p.is_file() and p.suffix == ".json"]
+                except OSError:
+                    continue
+                dir_sig = (int(st.st_mtime_ns), len(entries))
+                if self._local_dir_state.get(key) == dir_sig:
+                    continue
+                for item in entries:
+                    with contextlib.suppress(OSError):
+                        files.append((int(item.stat().st_mtime_ns), item))
+                files.sort(key=lambda pair: pair[0], reverse=True)
+                for _, path in files[:max_per_dir]:
+                    cid = path.stem.strip().lower()
+                    if self.contexts.get(cid) is not None:
+                        continue
+                    try:
+                        raw = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(raw, Mapping) or raw.get("schema") != CONTEXT_REF_SCHEMA:
+                        continue
+                    conn_id = str(raw.get("connection_id") or "")
+                    if not conn_id:
+                        conn_id = self._infer_local_connection_id(str(raw.get("eda") or "")) or ""
+                    try:
+                        stored = self.contexts.upsert(raw, connection_id=conn_id)
+                    except Exception:
+                        continue
+                    ingested += 1
+                    self.events.publish("context.captured", stored)
+                self._local_dir_state[key] = dir_sig
+        if ingested > 0:
+            with self._recent_cache_lock:
+                self._recent_cache_at = 0.0
+        return ingested
+
+    def resource_fingerprint(self) -> tuple[Any, ...]:
+        """Return a fast revision tuple reflecting local captures and connection changes."""
+        self._ingest_local_context_dirs()
+        ctx_rev = self.contexts.revision_token()
+        reg_sig = (0, 0)
+        with contextlib.suppress(OSError):
+            st = self.registry.path.stat()
+            reg_sig = (int(st.st_mtime_ns), int(st.st_size))
+        return (ctx_rev, reg_sig)
+
     def list_recent_contexts(
         self, *, limit: int = 20, refresh: bool = False, timeout_seconds: float = 5.0
     ) -> list[dict[str, Any]]:
         bounded = max(1, min(int(limit), 200))
+        self._ingest_local_context_dirs()
+        cur_rev = self.contexts.revision_token()
         now = time.monotonic()
         with self._recent_cache_lock:
             if (
                 not refresh
                 and self._recent_cache_ttl > 0
                 and self._recent_cache_at > 0
+                and self._recent_cache_rev == cur_rev
                 and (now - self._recent_cache_at) < self._recent_cache_ttl
             ):
                 return list(self._recent_cache_items[:bounded])
@@ -245,8 +380,180 @@ class ControlPlane:
         )
         with self._recent_cache_lock:
             self._recent_cache_items = ordered
+            self._recent_cache_rev = self.contexts.revision_token()
             self._recent_cache_at = time.monotonic()
         return list(ordered[:bounded])
+
+    def resolve_live_connection(
+        self,
+        connection_id: str,
+        *,
+        include_manifest: bool = False,
+        timeout_seconds: float = 8.0,
+    ) -> dict[str, Any]:
+        """Resolve an `eda://live/<connection_id>` resource on demand."""
+        spec = self.registry.resolve(connection_id=connection_id)
+        info = self.test_connection(
+            spec.connection_id,
+            include_manifest=include_manifest,
+            timeout_seconds=timeout_seconds,
+        )
+        recent = self.contexts.list_recent(limit=5, connection_id=spec.connection_id)
+        if info.get("reachable"):
+            try:
+                resp = self._send(
+                    spec,
+                    "context.list",
+                    payload={"limit": 5},
+                    timeout_seconds=min(timeout_seconds, 5.0),
+                )
+                if resp.ok:
+                    fresh: list[dict[str, Any]] = []
+                    for item in resp.data.get("contexts") or []:
+                        if not isinstance(item, Mapping):
+                            continue
+                        if item.get("schema") == CONTEXT_REF_SCHEMA:
+                            with contextlib.suppress(Exception):
+                                stored = self.contexts.upsert(
+                                    item, connection_id=spec.connection_id
+                                )
+                                fresh.append(stored)
+                                continue
+                        fresh.append(dict(item))
+                    if fresh:
+                        recent = fresh
+            except Exception:
+                pass
+        prefix = _eda_display_prefix(spec.eda, host=spec.host if spec.kind == "ssh" else None)
+        label = f"{prefix} · Live ({spec.connection_id})"
+        return {
+            "schema": LIVE_SESSION_SCHEMA,
+            "uri": f"eda://live/{spec.connection_id}",
+            "label": label,
+            "connection_id": spec.connection_id,
+            "eda": spec.eda,
+            "eda_short": normalize_eda_name(spec.eda),
+            "kind": spec.kind,
+            "host": spec.host,
+            "version": info.get("eda_versions") or ([spec.version] if spec.version else []),
+            "reachable": bool(info.get("reachable")),
+            "sessions": info.get("sessions") or [],
+            "latest_context": recent[0] if recent else None,
+            "recent_contexts": recent,
+            "info": info,
+        }
+
+    def list_mention_entries(
+        self,
+        query: str = "",
+        *,
+        limit: int = 15,
+        refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return unified searchable mention entries across recent captures and live connections."""
+        bounded = max(1, min(int(limit), 50))
+        tokens = [tok for tok in str(query or "").strip().lower().split() if tok]
+
+        def _matches(haystack: str) -> bool:
+            if not tokens:
+                return True
+            lower = haystack.lower()
+            return all(tok in lower for tok in tokens)
+
+        entries: list[dict[str, Any]] = []
+        recent = self.list_recent_contexts(limit=max(bounded * 2, 30), refresh=refresh)
+        for item in recent:
+            cid = str(item.get("id") or "").strip().lower()
+            if not cid:
+                continue
+            uri = str(item.get("uri") or f"eda://c/{cid}")
+            label = str(item.get("label") or uri).strip()
+            eda = str(item.get("eda") or "").strip()
+            design = str(item.get("design_or_cellview") or "").strip()
+            hostname = str(item.get("hostname") or "").strip()
+            conn_id = str(item.get("connection_id") or "").strip()
+            sel_names = " ".join(
+                str(s.get("name") or "")
+                for s in (item.get("selection") or [])
+                if isinstance(s, Mapping)
+            )
+            hay = f"{label} {eda} {design} {hostname} {conn_id} {cid} {uri} {sel_names}"
+            if not _matches(hay):
+                continue
+            subtitle_parts = [p for p in (design, hostname or conn_id) if p]
+            subtitle = " · ".join(subtitle_parts)
+            entries.append(
+                {
+                    "type": "resource",
+                    "kind": "capture",
+                    "resourceUri": uri,
+                    "title": label,
+                    "subtitle": subtitle,
+                    "eda": eda,
+                    "connection_id": conn_id or None,
+                    "id": cid,
+                    "markdown": str(item.get("markdown") or f"[{label}]({uri})"),
+                    "copy_link": format_copy_link(cid, label),
+                }
+            )
+
+        for spec in self.registry.list():
+            uri = f"eda://live/{spec.connection_id}"
+            prefix = _eda_display_prefix(spec.eda, host=spec.host if spec.kind == "ssh" else None)
+            title = f"{prefix} · Live ({spec.connection_id})"
+            sub_parts = [
+                p
+                for p in (
+                    spec.version,
+                    spec.host if spec.kind == "ssh" else "local",
+                    "live session",
+                )
+                if p
+            ]
+            subtitle = " · ".join(sub_parts)
+            hay = (
+                f"{title} {subtitle} {spec.connection_id} {spec.eda} "
+                f"{spec.label or ''} {spec.host or ''} {uri} live"
+            )
+            if not _matches(hay):
+                continue
+            entries.append(
+                {
+                    "type": "resource",
+                    "kind": "live",
+                    "resourceUri": uri,
+                    "title": title,
+                    "subtitle": subtitle,
+                    "eda": normalize_eda_name(spec.eda) or spec.eda,
+                    "connection_id": spec.connection_id,
+                    "id": spec.connection_id,
+                    "markdown": f"[{title}]({uri})",
+                    "copy_link": format_live_copy_link(spec.connection_id, title),
+                }
+            )
+
+        return entries[:bounded]
+
+    def search_mentions(
+        self,
+        query: str = "",
+        *,
+        limit: int = 15,
+        refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return strictly valid Codex `openai/mentions` resource items (no extraneous keys)."""
+        out: list[dict[str, Any]] = []
+        for entry in self.list_mention_entries(query=query, limit=limit, refresh=refresh):
+            item: dict[str, Any] = {
+                "type": "resource",
+                "resourceUri": entry["resourceUri"],
+                "title": entry["title"],
+            }
+            subtitle = str(entry.get("subtitle") or "").strip()
+            if subtitle:
+                item["subtitle"] = subtitle
+            out.append(item)
+        return out
 
     def resolve_contexts(
         self,
@@ -256,7 +563,9 @@ class ControlPlane:
         include_manifest: bool = False,
         timeout_seconds: float = 10.0,
     ) -> dict[str, Any]:
+        self._ingest_local_context_dirs()
         ids = extract_eda_ids(refs)
+        live_conns = extract_live_connections(refs)
         resolved: dict[str, dict[str, Any]] = {}
         missing: list[str] = []
 
@@ -313,11 +622,25 @@ class ControlPlane:
 
         ordered = [resolved[cid] for cid in ids if cid in resolved]
         still_missing = [cid for cid in ids if cid not in resolved]
+        live_sessions: list[dict[str, Any]] = []
+        for conn_id in live_conns:
+            try:
+                live_sessions.append(
+                    self.resolve_live_connection(
+                        conn_id,
+                        include_manifest=include_manifest,
+                        timeout_seconds=timeout_seconds,
+                    )
+                )
+            except KeyError:
+                still_missing.append(f"eda://live/{conn_id}")
         out: dict[str, Any] = {
             "contexts": ordered,
             "contexts_by_id": {item["id"]: item for item in ordered},
             "missing": still_missing,
         }
+        if live_sessions:
+            out["live_sessions"] = live_sessions
 
         if include_manifest:
             manifest_conns: list[str] = []
@@ -396,26 +719,46 @@ class ControlPlane:
         inferred_eda = eda
 
         if ref:
-            res = self.resolve_contexts([ref], connection=connection)
-            if not res["contexts"]:
-                raise KeyError(f"context reference not found: {ref}")
-            ctx = res["contexts"][0]
-            inferred_conn = inferred_conn or ctx.get("connection_id")
-            inferred_eda = inferred_eda or ctx.get("eda")
-            merged_target = {
-                "context_id": ctx["id"],
-                "context_uri": ctx["uri"],
-                "eda": ctx["eda"],
-                "eda_version": ctx.get("eda_version"),
-                "workspace_or_project": ctx.get("workspace_or_project"),
-                "design_or_cellview": ctx.get("design_or_cellview"),
-                "editor": ctx.get("editor"),
-                "scope": ctx.get("scope"),
-                "session": ctx.get("session") or {},
-                "selection": ctx.get("selection") or [],
-                "branch_items": ctx.get("branch_items") or [],
-                "revision": ctx.get("revision"),
-            }
+            parsed_ref = parse_eda_resource_uri(ref)
+            if parsed_ref is not None and parsed_ref[0] == "live":
+                live_conn_id = parsed_ref[1]
+                inferred_conn = inferred_conn or live_conn_id
+                latest = self.contexts.latest_for_connection(live_conn_id)
+                if latest is not None:
+                    ctx = latest
+                    inferred_eda = inferred_eda or latest.get("eda")
+                    merged_target = {
+                        "context_id": latest["id"],
+                        "context_uri": f"eda://live/{live_conn_id}",
+                        "eda": latest["eda"],
+                        "eda_version": latest.get("eda_version"),
+                        "workspace_or_project": latest.get("workspace_or_project"),
+                        "design_or_cellview": latest.get("design_or_cellview"),
+                        "editor": latest.get("editor"),
+                        "scope": latest.get("scope"),
+                        "session": latest.get("session") or {},
+                    }
+            else:
+                res = self.resolve_contexts([ref], connection=connection)
+                if not res["contexts"]:
+                    raise KeyError(f"context reference not found: {ref}")
+                ctx = res["contexts"][0]
+                inferred_conn = inferred_conn or ctx.get("connection_id")
+                inferred_eda = inferred_eda or ctx.get("eda")
+                merged_target = {
+                    "context_id": ctx["id"],
+                    "context_uri": ctx["uri"],
+                    "eda": ctx["eda"],
+                    "eda_version": ctx.get("eda_version"),
+                    "workspace_or_project": ctx.get("workspace_or_project"),
+                    "design_or_cellview": ctx.get("design_or_cellview"),
+                    "editor": ctx.get("editor"),
+                    "scope": ctx.get("scope"),
+                    "session": ctx.get("session") or {},
+                    "selection": ctx.get("selection") or [],
+                    "branch_items": ctx.get("branch_items") or [],
+                    "revision": ctx.get("revision"),
+                }
 
         if target:
             merged_target.update(dict(target))
@@ -894,11 +1237,13 @@ class ControlPlane:
                 continue
 
             markdown = ""
+            label = ""
             contexts = resp.data.get("contexts") or []
             if contexts and isinstance(contexts[0], Mapping):
                 first = contexts[0]
                 if str(first.get("id") or "").strip().lower() == latest_id:
                     markdown = str(first.get("markdown") or "").strip()
+                    label = str(first.get("label") or "").strip()
                     if first.get("schema") == CONTEXT_REF_SCHEMA:
                         with contextlib.suppress(Exception):
                             validate_context_ref(first)
@@ -907,17 +1252,20 @@ class ControlPlane:
                 resolved = self.resolve_contexts([latest_id], connection=spec.connection_id)
                 if resolved["contexts"]:
                     markdown = str(resolved["contexts"][0].get("markdown") or "").strip()
+                    label = label or str(resolved["contexts"][0].get("label") or "").strip()
             if not markdown:
                 continue
+            copy_text = format_copy_link(latest_id, label) if label else markdown
             written = False
             if self._clipboard_writer is not None:
                 with contextlib.suppress(Exception):
-                    written = bool(self._clipboard_writer(markdown))
+                    written = bool(self._clipboard_writer(copy_text))
             entry = {
                 "connection_id": spec.connection_id,
                 "id": latest_id,
                 "uri": f"eda://c/{latest_id}",
                 "markdown": markdown,
+                "copy_link": copy_text,
                 "clipboard_written": written,
             }
             mirrored.append(entry)

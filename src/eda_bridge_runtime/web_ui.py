@@ -127,11 +127,20 @@ def render_console_ui(*, api_url: str, token: str) -> str:
           <div class="meta">${{esc(c.kind)}}${{c.host ? " · " + esc(c.host) : ""}}${{c.install_root ? " · " + esc(c.install_root) : ""}}</div>
         </div>
         <div class="ctrls">
+          ${{c.live_copy_link ? `<button class="btn" data-copy="${{esc(c.live_copy_link)}}">COPY LIVE</button>` : ""}}
           <button class="btn" data-test="${{esc(c.connection_id)}}">TEST</button>
           <button class="btn danger" data-del="${{esc(c.connection_id)}}">REMOVE</button>
         </div>
       </div>`;
     }}).join("") : '<div class="empty">No connections registered yet.</div>';
+
+    cEl.querySelectorAll("[data-copy]").forEach((b) => {{
+      b.onclick = async () => {{
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "COPIED";
+        setTimeout(() => {{ b.textContent = "COPY LIVE"; }}, 900);
+      }};
+    }});
 
     cEl.querySelectorAll("[data-test]").forEach((b) => {{
       b.onclick = async () => {{
@@ -186,14 +195,15 @@ def render_console_ui(*, api_url: str, token: str) -> str:
     document.getElementById("ctx-count").textContent = String(state.contexts.length);
     const xEl = document.getElementById("ctx-list");
     xEl.innerHTML = state.contexts.length ? state.contexts.map((x) => {{
-      const md = x.markdown || ("[" + (x.label || x.id) + "](" + (x.uri || ("eda://c/" + x.id)) + ")");
+      const copyLink = x.copy_link || x.markdown || ("[" + (x.label || x.id) + "](" + (x.uri || ("eda://c/" + x.id)) + ")");
+      const uriPreview = x.uri || ("eda://c/" + x.id);
       return `<div class="row">
         <div>
           <div><strong>${{esc(x.label || x.id)}}</strong></div>
-          <div class="meta">${{esc(md)}}</div>
+          <div class="meta">${{esc(uriPreview)}}</div>
         </div>
         <div class="ctrls">
-          <button class="btn" data-copy="${{esc(md)}}">COPY</button>
+          <button class="btn" data-copy="${{esc(copyLink)}}">COPY</button>
         </div>
       </div>`;
     }}).join("") : '<div class="empty">No captured contexts yet.</div>';

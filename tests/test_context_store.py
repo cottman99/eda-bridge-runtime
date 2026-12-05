@@ -12,9 +12,13 @@ from eda_bridge_runtime.context_store import (
     EDA_URI_RE,
     ContextStore,
     extract_eda_ids,
+    extract_live_connections,
+    format_copy_link,
+    format_live_copy_link,
     format_markdown_link,
     format_selection_summary,
     mint_context_id,
+    parse_eda_resource_uri,
     validate_context_ref,
 )
 
@@ -122,3 +126,38 @@ def test_sqlite_context_store_crud_latest_and_prune(tmp_path: Path) -> None:
         assert store.get("aa1102") is not None
     finally:
         store.close()
+
+
+def test_multiformat_copy_link_and_reference_normalization(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("EDA_COPY_LINK_FORMAT", raising=False)
+    monkeypatch.delenv("EDA_MCP_SERVER_NAME", raising=False)
+
+    mcp_link = format_copy_link("7f3a9c", "ADS · LNA_Stage1 · R1,C2")
+    assert mcp_link == (
+        "[ADS · LNA_Stage1 · R1,C2](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c)"
+    )
+    assert format_copy_link("7f3a9c", "ADS · LNA_Stage1 · R1,C2", fmt="eda") == (
+        "[ADS · LNA_Stage1 · R1,C2](eda://c/7f3a9c)"
+    )
+    assert format_copy_link("7f3a9c", "ADS · LNA_Stage1 · R1,C2", fmt="at") == (
+        "@eda-bridge-runtime:eda://c/7f3a9c"
+    )
+    live_link = format_live_copy_link("local-ads", "ADS · Live (local-ads)")
+    assert live_link == (
+        "[ADS · Live (local-ads)](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Flocal-ads)"
+    )
+
+    mixed = (
+        f"检查 {mcp_link}，对比 @eda-bridge-runtime:eda://c/9b4e10 与 "
+        f"[ADS · Live](eda://live/local-ads) 及 {live_link}"
+    )
+    assert extract_eda_ids(mixed) == ["7f3a9c", "9b4e10"]
+    assert extract_live_connections(mixed) == ["local-ads"]
+    assert parse_eda_resource_uri(mcp_link) == ("context", "7f3a9c")
+    assert parse_eda_resource_uri("@eda-bridge-runtime:eda://c/9b4e10") == ("context", "9b4e10")
+    assert parse_eda_resource_uri(live_link) == ("live", "local-ads")
+    assert parse_eda_resource_uri("eda://live/ssh-hfss") == ("live", "ssh-hfss")
+
+    ref = _sample("7f3a9c", captured_at="2026-12-05T08:00:00Z")
+    ref["markdown"] = mcp_link
+    assert validate_context_ref(ref)["id"] == "7f3a9c"

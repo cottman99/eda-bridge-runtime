@@ -17,8 +17,14 @@ from typing import Any
 from ._version import __version__
 from .clipboard import write_local_clipboard
 from .connections import ConnectionRegistry
-from .context_store import CONTEXT_REF_SCHEMA
-from .control_plane import ControlPlane
+from .context_store import (
+    CONTEXT_REF_SCHEMA,
+    default_copy_link_format,
+    default_mcp_server_name,
+    format_copy_link,
+    format_live_copy_link,
+)
+from .control_plane import ControlPlane, _eda_display_prefix
 from .mcp import MCPHandler
 from .protocol import PROTOCOL_VERSION, new_id, utc_now
 from .provisioner import (
@@ -319,8 +325,36 @@ class LocalAPIServer:
                     if path == "/v1/contexts":
                         limit = int((query.get("limit") or ["20"])[0])
                         refresh = (query.get("refresh") or ["0"])[0] in {"1", "true", "yes"}
-                        items = outer.control.list_recent_contexts(limit=limit, refresh=refresh)
+                        raw_items = outer.control.list_recent_contexts(limit=limit, refresh=refresh)
+                        items = [
+                            {
+                                **item,
+                                "copy_link": format_copy_link(
+                                    str(item.get("id") or ""),
+                                    str(item.get("label") or item.get("uri") or "EDA"),
+                                )
+                                if item.get("id")
+                                else str(item.get("markdown") or ""),
+                            }
+                            for item in raw_items
+                        ]
                         self._send_json(200, {"contexts": items})
+                        return
+                    if path == "/v1/mentions":
+                        q = (query.get("query") or [""])[0]
+                        limit = int((query.get("limit") or ["15"])[0])
+                        refresh = (query.get("refresh") or ["0"])[0] in {"1", "true", "yes"}
+                        items = outer.control.list_mention_entries(
+                            query=q, limit=limit, refresh=refresh
+                        )
+                        self._send_json(
+                            200,
+                            {
+                                "items": items,
+                                "copy_format": default_copy_link_format(),
+                                "server_name": default_mcp_server_name(),
+                            },
+                        )
                         return
                     if path.startswith("/v1/contexts/"):
                         cid = urllib.parse.unquote(path[len("/v1/contexts/") :]).strip("/")
@@ -328,14 +362,34 @@ class LocalAPIServer:
                         if not res["contexts"]:
                             self._send_json(404, {"error": f"context not found: {cid}"})
                             return
-                        self._send_json(200, res["contexts"][0])
+                        ctx_item = dict(res["contexts"][0])
+                        if ctx_item.get("id"):
+                            ctx_item["copy_link"] = format_copy_link(
+                                str(ctx_item["id"]),
+                                str(ctx_item.get("label") or ctx_item.get("uri") or "EDA"),
+                            )
+                        self._send_json(200, ctx_item)
                         return
                     if path == "/v1/connections":
                         probe = (query.get("probe") or ["0"])[0] in {"1", "true", "yes"}
-                        self._send_json(
-                            200,
-                            {"connections": outer.control.list_connections(probe=probe)},
-                        )
+                        conns = []
+                        for conn in outer.control.list_connections(probe=probe):
+                            conn_id = str(conn.get("connection_id") or "")
+                            prefix = _eda_display_prefix(
+                                str(conn.get("eda") or ""),
+                                host=conn.get("host") if conn.get("kind") == "ssh" else None,
+                            )
+                            live_label = f"{prefix} · Live ({conn_id})"
+                            conns.append(
+                                {
+                                    **conn,
+                                    "live_uri": f"eda://live/{conn_id}",
+                                    "live_copy_link": format_live_copy_link(conn_id, live_label)
+                                    if conn_id
+                                    else "",
+                                }
+                            )
+                        self._send_json(200, {"connections": conns})
                         return
                     if path == "/v1/jobs":
                         limit = int((query.get("limit") or ["30"])[0])
