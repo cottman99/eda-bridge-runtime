@@ -106,7 +106,7 @@ class JobStore:
             now = utc_now()
             result_json = (
                 json.dumps(redact(detail), sort_keys=True)
-                if state in {"passed", "failed", "uncertain"}
+                if state in {"passed", "failed", "uncertain", "cancelled"}
                 else None
             )
             self.connection.execute(

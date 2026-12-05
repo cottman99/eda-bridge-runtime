@@ -1,0 +1,27 @@
+{
+  "name": "@eda-bridge-runtime/dsh-eda-bridge",
+  "version": "0.3.0-alpha.1",
+  "private": true,
+  "description": "Single-entry self-hosted Cordis plugin connecting DeepSeek Harness to EDA Bridge vNext Runtime",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "platform": "web"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

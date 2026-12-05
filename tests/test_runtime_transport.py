@@ -239,11 +239,13 @@ def test_ssh_transport_uses_one_remote_command_string():
     transport = SSHStdioTransport(
         "eda.example", ["ads-agent", "runtime", "serve", "--ledger", "/tmp/a b.sqlite3"]
     )
-    assert transport.command == [
-        "ssh",
+    assert transport.command[0] == "ssh"
+    assert transport.command[-2:] == [
         "eda.example",
         "ads-agent runtime serve --ledger '/tmp/a b.sqlite3'",
     ]
+    assert "BatchMode=yes" in transport.command
+    assert "ServerAliveInterval=15" in transport.command
     assert transport.timeout_seconds == 30
 
 

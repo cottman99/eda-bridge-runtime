@@ -1,5 +1,7 @@
 """Bounded retention of completed, Bridge-owned failure staging directories."""
 
+from __future__ import annotations
+
 import json
 import shutil
 import time

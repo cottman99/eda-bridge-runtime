@@ -1,0 +1,8 @@
+# Drop-in single-entry patch for DeepSeek Harness (cordis.patch.yml).
+# Zero ports, zero tokens, zero env vars, zero manual `eda-runtime serve`.
+# The plugin self-hosts eda-runtime on a random loopback port, registers the
+# 4 vNext tools (eda_context / eda_docs / eda_run / eda_job) directly into DSH,
+# and renders a one-click ConnectWizard when no EDA target is configured yet.
+- insert:
+    - id: eda-bridge
+      name: "@eda-bridge-runtime/dsh-eda-bridge"

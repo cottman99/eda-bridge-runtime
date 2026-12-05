@@ -15,9 +15,16 @@
 
 ![One engineering request reaches local or remote EDA work and returns a verified result](docs/assets/readme/runtime-engineer-workflow-v3.png)
 
+## What's New in vNext (`0.3.0a1`)
+
+- **Point-and-Ask inline handles (`[@eda:S1 ...]`)**: Select objects across local or remote Keysight ADS and Ansys AEDT windows, add a short note, and press `Enter` (copy single handle), `+ Stage` (queue), or `Ctrl+Enter` (copy batch) — synced automatically to your local clipboard across SSH/machines without hijacking startup clipboard state.
+- **Any Agent + DeepSeek Harness UI**: Use `[@eda:S1 ...]` freely in **Codex**, **Antigravity**, **Pi**, or any MCP client via `eda.context(refs=[...])` (with 50-item ring history and cross-process reload), or click-to-copy `Sn` chips inside the native **DeepSeek Harness** dock (`@eda-bridge-runtime/dsh-eda-bridge`).
+- **5-tool vNext MCP surface**: `eda.context`, `eda.docs`, `eda.inspect`, `eda.run` (`live_patch` in-place or branch rollback; isolated `copy_solve` with stall watchdogs), and `eda.job`, backed by multi-node/multi-version discovery and focus/lock routing.
+- **Local-first safety**: Loopback-only bindings (`127.0.0.1`), explicit read-only vs reversible vs isolated execution modes, and no implicit save on user projects.
+
 ## Use official ADS and Ansys APIs through one execution path
 
-Runtime 0.2.0a2 keeps target ownership, retry identity, cancellation and readback together. Install either vendor Bridge independently. Official Python stays available when Markdown or experience assets are absent.
+Runtime 0.3.0a1 keeps target ownership, retry identity, cancellation and readback together. Install either vendor Bridge independently. Official Python stays available when Markdown or experience assets are absent.
 
 Copied `EDA_CONTEXT:v2:` values now contain readable JSON. You can see the project,
 design, software version and live session before handing the context to an Agent.
@@ -140,7 +147,7 @@ materially heavier. See the [ADS adapter's audited method and data](https://gith
 Install Runtime on the computer where the Agent runs:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.2.0a2"
+python -m pip install "eda-bridge-runtime==0.3.0a1"
 eda-runtime doctor
 ```
 
