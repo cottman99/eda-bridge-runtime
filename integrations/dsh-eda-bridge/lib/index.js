@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const name = "eda-bridge";
 export const inject = ["tools"];
-export const DEFAULT_VERSION = "0.5.0a2";
+export const DEFAULT_VERSION = "0.5.0a3";
 
 export const VNEXT_TOOLS = Object.freeze({
   "eda.context": "eda_context",

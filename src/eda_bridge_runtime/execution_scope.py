@@ -12,7 +12,12 @@ def current_execution():
 
 @contextmanager
 def execution_scope(admission, purpose):
-    token = _current.set({"admission": admission, "purpose": purpose})
+    payload = (
+        {"admission": admission, "purpose": purpose}
+        if isinstance(admission, dict) and admission.get("leases")
+        else None
+    )
+    token = _current.set(payload)
     try:
         yield
     finally:

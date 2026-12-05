@@ -18,9 +18,10 @@ Use the 5 unified MCP tools and MCP Resources for EDA inspection, documentation 
 3. **`eda.inspect(code, ref?, connection?, target?, timeout_seconds?)`**
    - Execute read-only official Python against the resolved live session/design without mutating state.
 
-4. **`eda.run(mode, code, ref?, connection?, target?, validate_code?, branch_name?, max_runtime_seconds?, stall_timeout_seconds?)`**
-   - `mode="live_patch"`: reversible in-place mutation (or sibling branch when `branch_name` is supplied). Returns `patch_id`, `rollback_mode`, and `rollback_scope`.
-   - `mode="copy_solve"`: detached background simulation/solve on an isolated copy (returns durable `job_id` and `stage_dir`).
+4. **`eda.run(code, mode?, ref?, connection?, target?, validate_code?, branch_name?, max_runtime_seconds?, stall_timeout_seconds?)`**
+   - `mode="live"` (default; alias `"live_patch"`): directly operate on the currently open workspace/design (open windows, edit parameters/geometry, or run quick in-place simulations with ADS single-`Ctrl+Z` / HFSS native `Undo`, or same-workspace `branch_name` cell/design cloning without copying the whole workspace).
+   - `mode="background"`: detached background simulation directly on the current workspace (writes artifacts to a separate run folder without cloning the whole workspace).
+   - `mode="copy_solve"`: explicit opt-in isolated sandbox copy for parallel sweeps or destructive experiments only.
 
 5. **`eda.job(action, job_id?, patch_id?, ref?, connection?, timeout_seconds?)`**
    - Manage background jobs and reversible patches with `action="status" | "wait" | "cancel" | "rollback"`.

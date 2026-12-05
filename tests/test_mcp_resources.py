@@ -566,3 +566,103 @@ def test_stdio_mcp_pushes_resources_list_changed_on_local_capture(tmp_path: Path
         in_q.put(None)
         t.join(timeout=2.0)
         control.close()
+
+
+def test_hfss3dlayout_ref_routes_to_ansysem_and_run_modes_default_live_or_inplace_bg(
+    tmp_path: Path,
+) -> None:
+    from eda_bridge_runtime.connections import normalize_eda_name
+
+    assert normalize_eda_name("hfss3dlayout") == "ansysem"
+    assert normalize_eda_name("HFSS 3D Layout") == "ansysem"
+    assert normalize_eda_name("Maxwell3D") == "ansysem"
+
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="ansys-d4",
+            eda="ansys-electronics-desktop",
+            kind="local",
+            command=("python", "-m", "ansysem_agent_bridge", "runtime", "serve"),
+        )
+    )
+    seen_calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _AnsysTransport:
+        def request(
+            self, req: RequestEnvelope, *, timeout_seconds: float | None = None
+        ) -> ResponseEnvelope:
+            del timeout_seconds
+            seen_calls.append((req.operation, dict(req.payload)))
+            if req.operation == "eda.inspect":
+                return ResponseEnvelope(
+                    request_id=req.request_id,
+                    ok=True,
+                    status="completed",
+                    data={"result": {"ports": ["P1"]}},
+                )
+            if req.operation == "eda.live_patch":
+                return ResponseEnvelope(
+                    request_id=req.request_id,
+                    ok=True,
+                    status="completed",
+                    data={"patch_id": "p_live", "rollback_mode": "aedt_undo"},
+                )
+            if req.operation == "eda.copy_solve":
+                return ResponseEnvelope(
+                    request_id=req.request_id,
+                    ok=True,
+                    status="accepted",
+                    job_id="job_bg1",
+                    data={"isolate_copy": req.payload.get("isolate_copy")},
+                )
+            return ResponseEnvelope(request_id=req.request_id, ok=True, status="completed", data={})
+
+        def close(self) -> None:
+            return None
+
+    control = ControlPlane(
+        reg,
+        state_dir=tmp_path,
+        transport_factory=lambda _spec: _AnsysTransport(),
+    )
+    try:
+        ctx = {
+            "schema": "eda.context-ref/v1",
+            "id": "e9959e",
+            "uri": "eda://c/e9959e",
+            "label": "HFSS 3D@eda-server · SSLO_Seed",
+            "markdown": "[HFSS 3D@eda-server · SSLO_Seed](eda://c/e9959e)",
+            "eda": "hfss3dlayout",
+            "eda_version": "2026.1",
+            "hostname": "eda-server",
+            "captured_at": "2026-12-05T15:40:57Z",
+            "scope": "design",
+            "workspace_or_project": "/work/source_model.aedt",
+            "design_or_cellview": "SSLO_Seed",
+            "editor": "Layout",
+            "session": {"pid": 100, "port": 50051, "display": ":4", "session_id": "aedt-100-50051"},
+            "selection": [],
+            "branch_items": [],
+        }
+        control.contexts.upsert(ctx, connection_id="ansys-d4")
+
+        insp = control.inspect("result = {'ports': ['P1']}", ref="eda://c/e9959e")
+        assert insp["ok"] is True
+        assert insp["connection_id"] == "ansys-d4"
+
+        live_res = control.run(code="result = {'ok': True}", ref="eda://c/e9959e")
+        assert live_res["ok"] is True
+        assert live_res["mode"] == "live"
+
+        bg_res = control.run(mode="background", code="result = {'ok': True}", ref="eda://c/e9959e")
+        assert bg_res["ok"] is True
+        assert bg_res["mode"] == "background"
+        assert bg_res["isolate_copy"] is False
+
+        cs_res = control.run(mode="copy_solve", code="result = {'ok': True}", ref="eda://c/e9959e")
+        assert cs_res["ok"] is True
+        assert cs_res["mode"] == "copy_solve"
+        assert cs_res["isolate_copy"] is True
+    finally:
+        control.close()

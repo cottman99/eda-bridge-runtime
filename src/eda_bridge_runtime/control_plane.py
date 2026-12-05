@@ -299,9 +299,13 @@ class ControlPlane:
                 self._recent_cache_at = 0.0
         return ingested
 
-    def resource_fingerprint(self) -> tuple[Any, ...]:
-        """Return a fast revision tuple reflecting local captures and connection changes."""
+    def resource_fingerprint(self, *, poll_remote: bool = False) -> tuple[Any, ...]:
+        """Return a fast revision tuple reflecting local (and optionally remote) captures."""
         self._ingest_local_context_dirs()
+        if poll_remote:
+            # Pull newest remote Copy for AI captures over already-warm fast lanes.
+            with contextlib.suppress(Exception):
+                self.list_recent_contexts(limit=10, refresh=True, timeout_seconds=2.5)
         ctx_rev = self.contexts.revision_token()
         reg_sig = (0, 0)
         with contextlib.suppress(OSError):
@@ -542,8 +546,9 @@ class ControlPlane:
         refresh: bool = False,
     ) -> list[dict[str, Any]]:
         """Return strictly valid Codex `openai/mentions` resource items (no extraneous keys)."""
+        effective_refresh = refresh or not str(query or "").strip()
         out: list[dict[str, Any]] = []
-        for entry in self.list_mention_entries(query=query, limit=limit, refresh=refresh):
+        for entry in self.list_mention_entries(query=query, limit=limit, refresh=effective_refresh):
             item: dict[str, Any] = {
                 "type": "resource",
                 "resourceUri": entry["resourceUri"],
@@ -867,7 +872,7 @@ class ControlPlane:
     def run(
         self,
         *,
-        mode: str,
+        mode: str = "live",
         code: str,
         ref: str | None = None,
         connection: str | None = None,
@@ -877,9 +882,9 @@ class ControlPlane:
         max_runtime_seconds: int | None = None,
         stall_timeout_seconds: int | None = None,
     ) -> dict[str, Any]:
-        clean_mode = str(mode or "").strip().lower()
-        if clean_mode not in {"live_patch", "copy_solve"}:
-            raise ValueError("eda.run mode must be 'live_patch' or 'copy_solve'")
+        clean_mode = str(mode or "live").strip().lower()
+        if clean_mode not in {"live", "live_patch", "background", "copy_solve"}:
+            raise ValueError("eda.run mode must be 'live', 'background', or 'copy_solve'")
         if not isinstance(code, str) or not code.strip():
             raise ValueError("code is required for eda.run")
 
@@ -889,7 +894,8 @@ class ControlPlane:
         eda_short = normalize_eda_name(spec.eda) or spec.eda
         idem = new_id("idem")
 
-        if clean_mode == "live_patch":
+        if clean_mode in {"live", "live_patch"}:
+            effective_mode = "live_patch" if clean_mode == "live_patch" else "live"
             payload: dict[str, Any] = {"code": code}
             if validate_code:
                 payload["validate_code"] = validate_code
@@ -912,7 +918,7 @@ class ControlPlane:
                 job_id=job_id,
                 connection_id=spec.connection_id,
                 eda=eda_short,
-                mode="live_patch",
+                mode=effective_mode,
                 status=resp.status,
                 patch_id=patch_id,
                 result=resp.data.get("result"),
@@ -933,7 +939,7 @@ class ControlPlane:
             out: dict[str, Any] = {
                 "ok": resp.ok,
                 "status": resp.status,
-                "mode": "live_patch",
+                "mode": effective_mode,
                 "job_id": job_id,
                 "connection_id": spec.connection_id,
                 "duration_ms": resp.duration_ms,
@@ -943,8 +949,9 @@ class ControlPlane:
             self.events.publish("job.updated", out)
             return out
 
-        # copy_solve (detached)
-        payload = {"code": code}
+        # background (in-place on current workspace) or copy_solve (opt-in isolated copy)
+        isolate_copy = clean_mode == "copy_solve"
+        payload = {"code": code, "isolate_copy": isolate_copy}
         if validate_code:
             payload["validate_code"] = validate_code
         if max_runtime_seconds is not None:
@@ -966,7 +973,7 @@ class ControlPlane:
             job_id=local_job_id,
             connection_id=spec.connection_id,
             eda=eda_short,
-            mode="copy_solve",
+            mode=clean_mode,
             status=resp.status,
             remote_job_id=remote_job_id,
             patch_id=patch_id,
@@ -985,7 +992,7 @@ class ControlPlane:
         out = {
             "ok": resp.ok,
             "status": resp.status,
-            "mode": "copy_solve",
+            "mode": clean_mode,
             "job_id": local_job_id,
             "remote_job_id": remote_job_id,
             "connection_id": spec.connection_id,

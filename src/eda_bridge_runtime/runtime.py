@@ -147,14 +147,19 @@ class Runtime:
                 result = AdapterResult(status="completed", result={"capabilities": capabilities})
             else:
                 assert_current()
+                admission_ticket = (
+                    {
+                        "store": str(self.resource_path),
+                        "leases": [lease.__dict__ for lease in leases],
+                    }
+                    if leases
+                    else {}
+                )
                 adapter_context = AdapterContext(
                     emit=emit,
                     fencing_token=leases[0].fencing_token if leases else None,
                     assert_current=assert_current,
-                    admission={
-                        "store": str(self.resource_path),
-                        "leases": [lease.__dict__ for lease in leases],
-                    },
+                    admission=admission_ticket,
                 )
                 with execution_scope(adapter_context.admission, request.operation):
                     result = adapter.execute(request, adapter_context)
