@@ -10,7 +10,7 @@ from pathlib import Path
 from .cancellation import cancellation_scope, progress_scope
 from .errors import error_facts
 from .jobs import JobStore
-from .protocol import RequestEnvelope, ResponseEnvelope
+from .protocol import RequestEnvelope, ResponseEnvelope, format_v2_error
 
 
 def spawn_detached_worker(
@@ -75,17 +75,21 @@ def run_job_worker(
         facts = error_facts(exc)
         response = ResponseEnvelope(
             request_id=request.request_id,
-            run_id=request.run_id,
-            status="uncertain" if facts.get("execution_uncertain") else "failed",
-            error=facts,
+            status="failed",
+            job_id=job_id,
+            error=format_v2_error(facts),
         )
-    if response.status == "passed":
-        terminal = "passed"
-    elif response.status == "uncertain":
+    err = response.error or {}
+    err_details = err.get("details") if isinstance(err.get("details"), dict) else {}
+    is_uncertain = bool(err_details.get("execution_uncertain") or err.get("execution_uncertain"))
+    if response.status == "completed":
+        terminal = "completed"
+    elif is_uncertain:
         terminal = "uncertain"
-    elif (response.error or {}).get("code") == "cancelled" or (
-        not (response.error or {}).get("execution_uncertain")
-        and store.cancellation_requested(job_id)
+    elif (
+        response.status == "cancelled"
+        or err.get("code") == "cancelled"
+        or store.cancellation_requested(job_id)
     ):
         terminal = "cancelled"
     else:

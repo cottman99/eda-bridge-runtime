@@ -1,7 +1,7 @@
-# AnsysEM vNext Minimal Guardrails
+# AnsysEM Minimal Guardrails
 
-- Always check `eda.context` first to confirm the exact AEDT project, design, and staged groups before touching any geometry or setup.
-- Use `eda.inspect` for read-only extraction (`api.modeler` attaches live without copying `.aedt`; use `obounding_box` for real 3D Layout coordinates).
-- Verify unfamiliar PyAEDT / PyEDB signatures via `eda.docs` (`scope="all"` or `scope="symbol"`). Never invent API calls.
-- Default edit policy is `in_place`: use `eda.run(mode="live_patch")` on the live AEDT design (never implicitly save; `aedt_undo` invokes `odesign.Undo()` once — exact for single-step variable/property edits, whereas multi-step geometry edits should use `branch_name` for atomic `delete_branch` rollback). Only pass `branch_name` when `edit_policy="branch_design"` or the user explicitly asks to duplicate/branch a Design inside the same `.aedt` project; reserve `mode="copy_solve"` for `edit_policy="isolated_copy"` or heavy/long EM solves.
-- Long solves are durable: after disconnect or timeout, recover with `eda.job(job_id=..., action="status" | "wait")` instead of re-running. Never claim electrical correctness from screenshots alone.
+- Resolve any pasted `[HFSS ...](eda://c/<id>)` or `[AEDT ...](eda://c/<id>)` links first via `eda.context(action="resolve", refs=[...])` or MCP Resource `eda://c/<id>`.
+- Use `eda.inspect` for read-only inspection on live AEDT sessions without copying `.aedt` projects.
+- Verify unfamiliar PyAEDT / PyEDB signatures via `eda.docs` (`action="query"` or `action="symbol"`) before running code. Never invent API calls.
+- Use `eda.run(mode="live_patch")` for reversible in-place edits (pass `branch_name` for atomic multi-step geometry edits so rollback uses branch deletion); use `mode="copy_solve"` for detached EM solves on an isolated copy.
+- Long solves are durable: after disconnect or timeout, check progress with `eda.job(action="status" | "wait", job_id=...)` instead of re-submitting. Never claim electrical correctness from screenshots alone.

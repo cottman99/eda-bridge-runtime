@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cottman99/eda-bridge-runtime/response-v2.schema.json",
+  "title": "EDA Bridge Response Envelope v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "request_id",
+    "ok",
+    "status",
+    "job_id",
+    "data",
+    "error",
+    "duration_ms"
+  ],
+  "properties": {
+    "protocol": { "const": "eda-runtime.response/v2" },
+    "request_id": { "type": "string", "minLength": 1 },
+    "ok": { "type": "boolean" },
+    "status": { "type": "string", "enum": ["completed", "accepted", "failed", "cancelled"] },
+    "job_id": { "type": ["string", "null"] },
+    "data": { "type": "object" },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "message": { "type": "string" },
+            "recoverable": { "type": "boolean" },
+            "details": { "type": "object" }
+          }
+        }
+      ]
+    },
+    "duration_ms": { "type": "integer", "minimum": 0 }
+  }
+}

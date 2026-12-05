@@ -1,4 +1,4 @@
-"""Versioned wire contracts shared by every transport and adapter."""
+"""Versioned Protocol v2 wire contracts shared by every transport and bridge worker."""
 
 from __future__ import annotations
 
@@ -6,174 +6,292 @@ import os
 import platform
 import socket
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import PurePath
 from typing import Any
 
-REQUEST_PROTOCOL = "eda-runtime.request/v1"
-RESPONSE_PROTOCOL = "eda-runtime.response/v1"
-EVENT_PROTOCOL = "eda-runtime.event/v1"
-HANDSHAKE_PROTOCOL = "eda-runtime.handshake/v1"
-RUN_VIEW_PROTOCOL = "eda-runtime.run-view/v1"
-RUN_RECEIPT_PROTOCOL = "eda-runtime.run-receipt/v1"
-RESOURCE_VIEW_PROTOCOL = "eda-runtime.resource-view/v1"
-TERMINAL_RUN_STATES = frozenset({"passed", "failed", "cancelled", "uncertain"})
+PROTOCOL_VERSION = 2
+HANDSHAKE_PROTOCOL = "eda-runtime.handshake/v2"
+REQUEST_PROTOCOL = "eda-runtime.request/v2"
+RESPONSE_PROTOCOL = "eda-runtime.response/v2"
+EVENT_PROTOCOL = "eda-runtime.event/v2"
+
+FAST_OPS_LIST: tuple[str, ...] = (
+    "bridge.info",
+    "context.list",
+    "context.get",
+    "docs.status",
+    "docs.query",
+    "docs.get",
+    "docs.symbol",
+    "job.status",
+    "job.cancel",
+)
+FAST_OPS: frozenset[str] = frozenset(FAST_OPS_LIST)
+
+EXEC_OPS: frozenset[str] = frozenset(
+    {
+        "eda.inspect",
+        "eda.live_patch",
+        "eda.copy_solve",
+        "eda.rollback",
+    }
+)
+
+ALL_BRIDGE_OPS: frozenset[str] = FAST_OPS | EXEC_OPS
+
+MUTATING_OPS: frozenset[str] = frozenset(
+    {
+        "eda.live_patch",
+        "eda.copy_solve",
+        "eda.rollback",
+        "native.execute",
+    }
+)
+
+RESPONSE_STATUSES: frozenset[str] = frozenset({"completed", "accepted", "failed", "cancelled"})
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def new_id(prefix: str) -> str:
-    return f"{prefix}_{uuid.uuid4().hex}"
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-@dataclass(frozen=True)
-class SourcedValue:
-    value: str
-    provenance: str = "declared"
+def make_error(
+    code: str,
+    message: str,
+    *,
+    recoverable: bool = False,
+    details: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "code": str(code or "execution_failed"),
+        "message": str(message or "execution failed"),
+        "recoverable": bool(recoverable),
+        "details": dict(details or {}),
+    }
 
 
-@dataclass(frozen=True)
-class ActorIdentity:
-    agent_family: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    agent_version: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    model: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    provider: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    reasoning: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    harness: SourcedValue = field(default_factory=lambda: SourcedValue("none", "inferred"))
-    skill: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    client: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    client_version: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    session_id: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    turn_id: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    tool_call_id: SourcedValue = field(default_factory=lambda: SourcedValue("unknown", "unknown"))
-    permission_mode: SourcedValue = field(
-        default_factory=lambda: SourcedValue("unknown", "unknown")
-    )
-
-    @classmethod
-    def detect(
-        cls,
-        declared: Mapping[str, str] | None = None,
-        *,
-        observed: Mapping[str, str] | None = None,
-        inferred: Mapping[str, str] | None = None,
-    ) -> ActorIdentity:
-        """Collect cheap metadata without delaying or blocking a request."""
-        declared = declared or {}
-        observed = observed or {}
-        inferred = inferred or {}
-        env_map = {
-            "agent_family": ("CODEX_AGENT_FAMILY", "CODEX"),
-            "agent_version": ("CODEX_VERSION",),
-            "model": ("CODEX_MODEL", "OPENAI_MODEL"),
-            "provider": ("CODEX_PROVIDER",),
-            "reasoning": ("CODEX_REASONING_EFFORT",),
-            "harness": ("EDA_HARNESS",),
-            "skill": ("EDA_SKILL",),
-            "client": ("EDA_CLIENT",),
-            "client_version": ("EDA_CLIENT_VERSION",),
-            "session_id": ("EDA_SESSION_ID",),
-            "turn_id": ("EDA_TURN_ID",),
-            "tool_call_id": ("EDA_TOOL_CALL_ID",),
-            "permission_mode": ("EDA_PERMISSION_MODE",),
+def format_v2_error(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize ExecutionError/error_facts dictionaries into the Protocol v2 error shape."""
+    code = str(facts.get("code") or "execution_failed")
+    message = str(facts.get("message") or code)
+    if "recoverable" in facts and isinstance(facts.get("details"), Mapping):
+        return {
+            "code": code,
+            "message": message,
+            "recoverable": bool(facts.get("recoverable")),
+            "details": dict(facts["details"]),
         }
+    details: dict[str, Any] = {}
+    if isinstance(facts.get("details"), Mapping):
+        details.update(facts["details"])
+    for key in ("phase", "evidence", "exception_type", "execution_uncertain"):
+        if key in facts and facts[key] not in (None, {}):
+            details[key] = facts[key]
+    recoverable = bool(
+        facts.get("recoverable", code in {"resource_busy", "knowledge_building", "timed_out"})
+    )
+    return {
+        "code": code,
+        "message": message,
+        "recoverable": recoverable,
+        "details": details,
+    }
 
-        def resolve(name: str) -> SourcedValue:
-            if value := observed.get(name):
-                return SourcedValue(str(value), "observed")
-            if value := declared.get(name):
-                return SourcedValue(str(value), "declared")
-            for env_name in env_map[name]:
-                if value := os.environ.get(env_name):
-                    return SourcedValue(value, "configured")
-            if value := inferred.get(name):
-                return SourcedValue(str(value), "inferred")
-            default = "none" if name == "harness" else "unknown"
-            provenance = "inferred" if name == "harness" else "unknown"
-            return SourcedValue(default, provenance)
 
-        return cls(**{name: resolve(name) for name in env_map})
+@dataclass(frozen=True)
+class HandshakeRequest:
+    protocol: str = HANDSHAKE_PROTOCOL
+    version: int = PROTOCOL_VERSION
+
+    def __post_init__(self) -> None:
+        if self.protocol != HANDSHAKE_PROTOCOL:
+            raise ValueError(f"unsupported handshake protocol: {self.protocol}")
+        if self.version != PROTOCOL_VERSION:
+            raise ValueError(f"unsupported protocol version: {self.version}")
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {"protocol": self.protocol, "version": self.version}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> HandshakeRequest:
+        return cls(
+            protocol=str(data.get("protocol", "")),
+            version=int(data.get("version", 0)),
+        )
+
+
+@dataclass(frozen=True)
+class HandshakeResponse:
+    bridge: str
+    bridge_version: str
+    fast_ops: tuple[str, ...] = FAST_OPS_LIST
+    protocol: str = HANDSHAKE_PROTOCOL
+    version: int = PROTOCOL_VERSION
+
+    def __post_init__(self) -> None:
+        if self.protocol != HANDSHAKE_PROTOCOL:
+            raise ValueError(f"unsupported handshake protocol: {self.protocol}")
+        if self.version != PROTOCOL_VERSION:
+            raise ValueError(f"unsupported protocol version: {self.version}")
+        if not str(self.bridge).strip():
+            raise ValueError("handshake bridge name is required")
+        if not str(self.bridge_version).strip():
+            raise ValueError("handshake bridge_version is required")
+        if not isinstance(self.fast_ops, tuple):
+            object.__setattr__(self, "fast_ops", tuple(str(op) for op in self.fast_ops))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "protocol": self.protocol,
+            "version": self.version,
+            "bridge": self.bridge,
+            "bridge_version": self.bridge_version,
+            "fast_ops": list(self.fast_ops),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> HandshakeResponse:
+        ops = data.get("fast_ops", FAST_OPS_LIST)
+        if not isinstance(ops, Sequence) or isinstance(ops, str | bytes):
+            raise ValueError("handshake fast_ops must be a list of operation names")
+        return cls(
+            protocol=str(data.get("protocol", "")),
+            version=int(data.get("version", 0)),
+            bridge=str(data.get("bridge", "")),
+            bridge_version=str(data.get("bridge_version", "")),
+            fast_ops=tuple(str(op) for op in ops),
+        )
 
 
 @dataclass(frozen=True)
 class RequestEnvelope:
-    purpose: str
-    target: dict[str, Any]
     operation: str
+    target: dict[str, Any] = field(default_factory=dict)
     payload: dict[str, Any] = field(default_factory=dict)
-    expected_effect: str | None = None
+    timeout_seconds: int | float = 30
     idempotency_key: str | None = None
     request_id: str = field(default_factory=lambda: new_id("req"))
-    run_id: str = field(default_factory=lambda: new_id("run"))
-    trace_id: str = field(default_factory=lambda: new_id("trace"))
-    actor: ActorIdentity = field(default_factory=ActorIdentity.detect)
     protocol: str = REQUEST_PROTOCOL
     created_at: str = field(default_factory=utc_now)
 
     def __post_init__(self) -> None:
-        purpose = self.purpose.strip()
-        if len(purpose) < 3 or len(purpose) > 240:
-            raise ValueError("purpose must contain 3..240 non-whitespace characters")
-        if not self.operation.strip():
+        if not isinstance(self.operation, str) or not self.operation.strip():
             raise ValueError("operation is required")
-        if not isinstance(self.target, dict) or not self.target:
-            raise ValueError("target must be a non-empty object")
+        if not isinstance(self.target, dict):
+            raise TypeError("target must be an object")
+        if not isinstance(self.payload, dict):
+            raise TypeError("payload must be an object")
+        if isinstance(self.timeout_seconds, bool) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        if not isinstance(self.request_id, str) or not self.request_id.strip():
+            raise ValueError("request_id is required")
         if self.protocol != REQUEST_PROTOCOL:
             raise ValueError(f"unsupported request protocol: {self.protocol}")
 
     @property
     def is_mutating(self) -> bool:
-        if self.operation in {"native.execute", "runtime.job_cancel"}:
-            return True
-        return bool(self.payload.get("mutating", True))
+        if "mutating" in self.payload:
+            return bool(self.payload["mutating"])
+        return self.operation in MUTATING_OPS
+
+    @property
+    def is_fast_op(self) -> bool:
+        if self.operation == "bridge.info" and bool(self.payload.get("include_manifest")):
+            return False
+        return self.operation in FAST_OPS
 
     def require_idempotency(self) -> None:
         if self.is_mutating and not self.idempotency_key:
             raise ValueError("mutating requests require idempotency_key")
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data["actor"] = self.actor.to_dict()
-        return data
+        return {
+            "protocol": self.protocol,
+            "request_id": self.request_id,
+            "operation": self.operation,
+            "target": self.target,
+            "payload": self.payload,
+            "timeout_seconds": self.timeout_seconds,
+            "idempotency_key": self.idempotency_key,
+            "created_at": self.created_at,
+        }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RequestEnvelope:
-        raw = dict(data)
-        actor_raw = raw.pop("actor", None)
-        if actor_raw:
-            fields = {
-                key: SourcedValue(**value) if isinstance(value, dict) else SourcedValue(str(value))
-                for key, value in actor_raw.items()
-            }
-            raw["actor"] = ActorIdentity(**fields)
-        return cls(**raw)
+        if not isinstance(data, Mapping):
+            raise TypeError("request envelope must be a JSON object")
+        return cls(
+            protocol=str(data.get("protocol", REQUEST_PROTOCOL)),
+            request_id=str(data.get("request_id") or new_id("req")),
+            operation=str(data.get("operation") or ""),
+            target=dict(data.get("target") or {}),
+            payload=dict(data.get("payload") or {}),
+            timeout_seconds=data.get("timeout_seconds", 30),
+            idempotency_key=data.get("idempotency_key"),
+            created_at=str(data.get("created_at") or utc_now()),
+        )
 
 
 @dataclass(frozen=True)
 class ResponseEnvelope:
     request_id: str
-    run_id: str
-    status: str
-    result: dict[str, Any] = field(default_factory=dict)
+    status: str = "completed"
+    ok: bool | None = None
+    job_id: str | None = None
+    data: dict[str, Any] = field(default_factory=dict)
     error: dict[str, Any] | None = None
+    duration_ms: int = 0
     protocol: str = RESPONSE_PROTOCOL
-    completed_at: str = field(default_factory=utc_now)
 
     def __post_init__(self) -> None:
-        if self.status not in {"accepted", "running", "passed", "failed", "cancelled", "uncertain"}:
+        if self.protocol != RESPONSE_PROTOCOL:
+            raise ValueError(f"unsupported response protocol: {self.protocol}")
+        if self.status not in RESPONSE_STATUSES:
             raise ValueError(f"invalid response status: {self.status}")
+        if not isinstance(self.data, dict):
+            raise TypeError("response data must be a flat JSON object")
+        expected_ok = self.status in {"completed", "accepted"}
+        if self.ok is None:
+            object.__setattr__(self, "ok", expected_ok)
+        elif bool(self.ok) != expected_ok:
+            raise ValueError(f"response ok={self.ok} conflicts with status={self.status!r}")
         if self.status == "failed" and not self.error:
             raise ValueError("failed response requires error")
+        if self.duration_ms < 0:
+            object.__setattr__(self, "duration_ms", 0)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {
+            "protocol": self.protocol,
+            "request_id": self.request_id,
+            "ok": bool(self.ok),
+            "status": self.status,
+            "job_id": self.job_id,
+            "data": self.data,
+            "error": self.error,
+            "duration_ms": int(self.duration_ms),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ResponseEnvelope:
+        if not isinstance(data, Mapping):
+            raise TypeError("response envelope must be a JSON object")
+        return cls(
+            protocol=str(data.get("protocol", RESPONSE_PROTOCOL)),
+            request_id=str(data.get("request_id") or ""),
+            ok=data.get("ok"),
+            status=str(data.get("status") or ""),
+            job_id=data.get("job_id"),
+            data=dict(data.get("data") or {}),
+            error=dict(data["error"]) if isinstance(data.get("error"), Mapping) else None,
+            duration_ms=int(data.get("duration_ms") or 0),
+        )
 
 
 @dataclass(frozen=True)
@@ -186,116 +304,3 @@ class RuntimeFacts:
 
     def to_dict(self) -> dict[str, str | None]:
         return asdict(self)
-
-
-def project_run(response: Mapping[str, Any]) -> dict[str, Any]:
-    """Project synchronous responses and durable jobs into one compact run view.
-
-    The wire response remains unchanged. This additive projection gives clients a
-    stable observation shape without forcing vendor bridges to share one execution
-    model or returning raw artifact paths to the agent.
-    """
-    result = response.get("result")
-    result = result if isinstance(result, Mapping) else {}
-    job = result.get("job")
-    job = job if isinstance(job, Mapping) else {}
-    state = str(job.get("state") or response.get("status") or "unknown")
-    run_id = str(job.get("run_id") or result.get("original_run_id") or response.get("run_id") or "")
-    request_id = str(
-        job.get("request_id")
-        or result.get("original_request_id")
-        or response.get("request_id")
-        or ""
-    )
-    job_id = str(job.get("job_id") or result.get("job_id") or "") or None
-    updated_at = (
-        str(
-            job.get("updated_at")
-            or response.get("completed_at")
-            or response.get("created_at")
-            or ""
-        )
-        or None
-    )
-    return {
-        "protocol": RUN_VIEW_PROTOCOL,
-        "run_id": run_id,
-        "request_id": request_id,
-        "job_id": job_id,
-        "state": state,
-        "terminal": state in TERMINAL_RUN_STATES,
-        "updated_at": updated_at,
-        "evidence_refs": _evidence_refs(result),
-    }
-
-
-def project_resource(value: Any) -> dict[str, Any] | None:
-    """Return the safe, portable part of a vendor-owned resource handle.
-
-    Release handles and vendor locators deliberately stay in the wire response.
-    The audit ledger only needs enough information to explain ownership and
-    lifecycle state without becoming a second credential or remote database.
-    """
-    if not isinstance(value, Mapping):
-        return None
-    resource_id = str(value.get("resource_id") or "").strip()
-    kind = str(value.get("kind") or "").strip()
-    if not resource_id or not kind:
-        return None
-    return {
-        "protocol": RESOURCE_VIEW_PROTOCOL,
-        "resource_id": resource_id[:160],
-        "kind": kind[:80],
-        "ownership": str(value.get("ownership") or "unknown")[:40],
-        "state": str(value.get("state") or "unknown")[:40],
-        "release_operation": str(value.get("release_operation") or "")[:160] or None,
-    }
-
-
-def _evidence_refs(value: Any, *, depth: int = 0) -> list[dict[str, Any]]:
-    if depth > 6:
-        return []
-    references: list[dict[str, Any]] = []
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if key == "artifacts" and isinstance(item, list):
-                references.extend(
-                    reference
-                    for artifact in item
-                    if isinstance(artifact, Mapping)
-                    if (reference := _artifact_reference(artifact)) is not None
-                )
-            else:
-                references.extend(_evidence_refs(item, depth=depth + 1))
-    elif isinstance(value, list):
-        for item in value:
-            references.extend(_evidence_refs(item, depth=depth + 1))
-    unique: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for reference in references:
-        key = (
-            reference.get("logical_name"),
-            reference.get("sha256"),
-            reference.get("size"),
-        )
-        unique[key] = reference
-    return list(unique.values())
-
-
-def _artifact_reference(artifact: Mapping[str, Any]) -> dict[str, Any] | None:
-    digest = artifact.get("sha256") or artifact.get("bundle_sha256")
-    path = artifact.get("path")
-    logical_name = artifact.get("logical_name") or artifact.get("name")
-    if not logical_name and path:
-        logical_name = PurePath(str(path).replace("\\", "/")).name
-    if not any((logical_name, digest, artifact.get("size"))):
-        return None
-    reference: dict[str, Any] = {"logical_name": str(logical_name or "artifact")}
-    if digest:
-        reference["sha256"] = str(digest)
-    if artifact.get("size") is not None:
-        reference["size"] = int(artifact["size"])
-    if artifact.get("media_type"):
-        reference["media_type"] = str(artifact["media_type"])
-    if artifact.get("retention_days") is not None:
-        reference["retention_days"] = int(artifact["retention_days"])
-    return reference

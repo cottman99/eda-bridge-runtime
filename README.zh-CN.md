@@ -1,10 +1,12 @@
 # EDA Bridge Runtime
 
 <p align="center">
-  <img src="plugins/eda-bridge-runtime/assets/logo.png" width="150" alt="EDA Bridge Runtime logo">
+  <img src="plugins/eda-bridge-runtime/assets/logo.png" width="136" alt="EDA Bridge Runtime logo">
 </p>
 
-<p align="center"><strong>在 EDA 窗口随手点选，自然语言下达需求；所有修改可随时撤回，所有仿真均隔离可验证。</strong></p>
+<p align="center">
+  <strong>在 Keysight ADS 或 Ansys HFSS 内右键点击 <em>Copy for AI</em>，粘贴一条紧凑 <code>eda://c/…</code> 短链接到任意 AI 对话框——本地与远程多窗口自由混排，实时修改可一键撤销，耗时仿真严格隔离。</strong>
+</p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong> ·
@@ -14,184 +16,201 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/cottman99/eda-bridge-runtime"></a>
 </p>
 
-**EDA Bridge Runtime** 是开源的 **Model Context Protocol (MCP) 服务端**与本地/SSH 调度控制平面，支持在 **Windows 与 Linux** 上将 **Codex**、**Antigravity**、**Claude Code**、**Cursor**、**Pi** 与 **DeepSeek Harness** 等 AI 助手接入 **Keysight ADS**（DE、DDS、Momentum）及 **Ansys Electronics Desktop (AEDT)**（HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。工程师可在图形界面直接点选器件生成极简 `[@eda:Sn ...]` 短句柄，执行一键可撤回的实时微调或隔离副本仿真，同时保证私有 PDK、工程模型与厂商文档始终不出 EDA 宿主机。
+<p align="center">
+  <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="在一条对话中混用本地 Keysight ADS 与远程 SSH Ansys HFSS 原生行内胶囊" width="820">
+</p>
 
-![一个工程请求到达本机或远程 EDA，并返回经过验证的结果](docs/assets/readme/runtime-engineer-workflow-v3.png)
+**EDA Bridge Runtime（`v0.5.0a1`）** 是开源的 **Model Context Protocol（MCP）服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **DeepSeek Harness**、**Claude Code**、**VS Code Copilot**、**Codex**、**Cursor**、**Antigravity** 等主流 AI 编程客户端，安全连接至 **Windows / Linux** 上的 **Keysight ADS**（DE 原理图/版图、DDS、Momentum EM）与 **Ansys Electronics Desktop（AEDT）**（3D HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。
 
----
-
-## 实景效果 Showcase：所见即所控
-
-### 1. 在 ADS / AEDT 窗口直接框选 + 一键批注（`Enter` / `+ 暂存` / `Ctrl+Enter`）
-
-在 **Keysight ADS** 或 **Ansys AEDT** 里选中元件或端口，弹窗内写一句话要求即可：`Enter` 复制单条短句柄 `[@eda:S2 ...]`、`+ 暂存` 静默加入队列（最多 50 条，支持跨 ADS/AEDT 混采）、`Ctrl+Enter` 整批复制。通过 SSH 连接远程 Linux 服务器时，选区会自动同步到你笔记本的本地剪贴板。
-
-![ADS 原理图实时弹出 Point-and-Ask 悬浮窗，队列包含 S1 与当前选中的 S2](docs/assets/readme/showcase-ads-popover.png)
-
-### 2. 极简 `[@eda:Sn ...]` 粘贴对话 + 修改后“接受 / 撤销”一目了然
-
-告别粘贴二十行 JSON。把 `[@eda:S1 ...]` / `[@eda:S2 ...]` 直接贴进 **Codex**、**Antigravity**、**Claude Code**、**Cursor** 或 **DeepSeek Harness**。现场调参默认不写入磁盘工程，回读结果后可一键 **Accept（确认保留）** 或 **Revert Unsaved（撤销改动）**：
-
-![DeepSeek Harness 原生插件效果：可点击的 Sn 芯片、实测参数回读表以及 Accept/Revert 审核栏](docs/assets/readme/showcase-dsh-workflow.png)
-
-> **典型工程对话示例：**
-> ```text
-> 你：  对比 ADS 里的 [@eda:S1 Demo_Amp:R1,L_match] 和 HFSS 里的 [@eda:S2 Demo_Via:Port1]，
->       再拷贝一份副本把 L_match 从 1.2 nH 扫到 1.8 nH 看 S11。
-> AI：  只读核验两套工程当前设置 → 自动克隆 ADS 兄弟副本 → 跑通 AC 扫频 →
->       确认 31 行有限数值输出，并在原生 DDS 中绘制可编辑曲线。
-> ```
-
-### 3. 本地控制台 Web UI：多版本切换与 SSH 节点总览（`eda-runtime ui`）
-
-执行 `eda-runtime ui` 即可在浏览器查看本机与远程 SSH EDA 服务器节点状态、锁定特定版本避免调错窗口、实时观察待用 `Sn` 队列与长仿真运行状态：
-
-![真实运行的 Environment Center Web 控制台：展示本地工作站、rf-cluster-01 SSH 节点、待用选区队列与已通过任务](docs/assets/readme/showcase-web-ui.png)
-
-### 4. 原生 EDA 软件实拍成果（非外部脚本重绘）
-
-| 可继续编辑的原生 ADS DDS 结果页 | 可继续编辑的原生 HFSS S 参数 Report |
-| --- | --- |
-| ![公开验收中的原生 ADS Data Display](docs/assets/readme/ads-native-dds.png) | ![公开验收中的原生 AEDT S 参数 Report](docs/assets/readme/ansys-native-s-parameters.png) |
-
-| 可直接检查的 AEDT 叠层与端口模型 | 系统总架构图（`v0.3.0a1`） |
-| --- | --- |
-| ![包含工程树、布局和叠层的原生 AEDT 模型窗口](docs/assets/readme/ansys-native-layout-stackup.png) | ![EDA Bridge Runtime 五工具 MCP 控制平面系统架构图](docs/assets/readme/vnext-architecture.png) |
+告别 EDA 内复杂弹窗、暂存队列与后台轮询——整个 EDA 界面只保留**一个 `Copy for AI` 动作**，复制一条人类可读的短链接（如 `[ADS · LNA_Stage1 · R1,C2](eda://c/7f3a9c)` 或 `[HFSS@lab-gpu · PatchAnt · Port1](eda://c/9b4e10)`），同时私有 PDK、工程与官方文档始终留在 EDA 宿主机本地。
 
 ---
 
-## 3 分钟快速上手（按使用场景选择）
+## 10 秒看懂核心工作流
 
-### 场景 A — 单机使用（AI 客户端与 ADS/AEDT 在同一台电脑）
+```mermaid
+flowchart LR
+    A["1. 在 ADS / HFSS 中框选对象\n右键点击 Copy for AI (<=50 ms)"] -->|"原子落盘 JSON +\n复制短 Markdown 链接"| B["2. 在任意 AI 对话框粘贴或 @\n本地与远程多窗口自由组合"]
+    B -->|"5 个 MCP 工具 +\nMCP Resources (eda://c/{id})"| C["3. Protocol v2 双通道运行时\n快通道(文档/上下文/任务) + 执行通道"]
+    C --> D["只读检查 Inspect\n可撤销实时修改 (Undo/分支)\n隔离拷贝仿真 (实时进度/一键取消)"]
+```
+
+| 步骤 | 工程师操作 | 底层执行机制 |
+| :--- | :--- | :--- |
+| **1. 捕获** | 在 ADS 或 AEDT 中框选器件/几何/工程树，右键点击 **`Copy for AI`** | 本地生成 6 位短 ID，原子写入 `eda.context-ref/v1`（`<= 50 ms`，零 SDK 冷导入），剪贴板写入 `[Label](eda://c/<id>)` |
+| **2. 组合** | 在对话框中自由粘贴多条链接，或输入 **`@` / `#`** 直接选取最近记录 | **DeepSeek Harness** 自动折叠为原生行内胶囊；**Claude Code / VS Code** 原生读取 **MCP Resources**；**Codex / Cursor** 直接解析 Markdown |
+| **3. 执行** | 让 Agent 查文档、读参数、微调原理图/版图，或后台跑电路/EM 扫描 | 只读 `eda.inspect`、可回滚 `live_patch`（绝不隐式覆盖保存）、或在独立副本上执行 `copy_solve`（实时进度与完整进程树取消） |
+
+---
+
+## 实景效果 Showcase（`v0.5.0a1`）
+
+### 原生 `@` 补全选择器与极简 240 行 `/ui` 控制台
+
+| 原生 `@` 选择器（最近 EDA 捕获置顶展示） | 极简 240 行 `/ui` 控制台（`eda-runtime serve`） |
+| :---: | :---: |
+| ![DeepSeek Harness 原生 @ 列表置顶展示最近 ADS 与远程 HFSS 上下文](docs/assets/readme/v05-dsh-at-picker.png) | ![极简 EDA Bridge Runtime /ui 控制台展示连接管理、活跃任务与最近复制](docs/assets/readme/v05-runtime-console.png) |
+| *输入 `@` 立即列出本机与远程 SSH 近期捕获的 ADS/HFSS 对象，零闲置轮询。* | *纯本机 `127.0.0.1` 控制台，只保留连接管理（本机/SSH）、活跃任务与最近复制。* |
+
+### 原生 EDA 软件实拍成果（未做外部重绘）
+
+| 可继续编辑的 ADS 原理图（`DE`） | 可继续编辑的 ADS 数据显示页（`DDS`） |
+| :---: | :---: |
+| ![公开验收构建的原生 ADS 原理图](docs/assets/readme/ads-native-schematic.png) | ![原生 ADS DDS 报告页面](docs/assets/readme/ads-native-dds.png) |
+
+| 原生 HFSS S 参数曲线报告 | 可检视的 AEDT 叠层与端口模型窗口 |
+| :---: | :---: |
+| ![原生 AEDT S 参数报告](docs/assets/readme/ansys-native-s-parameters.png) | ![原生 AEDT 工程树、版图与叠层窗口](docs/assets/readme/ansys-native-layout-stackup.png) |
+
+---
+
+## 生态组件与客户端支持矩阵
+
+### 配套厂商 Bridge（三仓统一对齐 `v0.5.0a1`）
+
+| 软件包 | 定位 | 支持的 EDA 版本与核心能力 |
+| :--- | :--- | :--- |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.5.0a1`） | 控制平面、统一 MCP 与 MCP Resources、SSH Worker Kernel 自动部署、`/ui` 控制台 | Windows 与 Linux · 纯标准库零第三方依赖（`dependencies = []`） |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a1`） | Keysight ADS DE/DDS 插件与执行桥接 | ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a1`） | Ansys AEDT 插件与执行桥接 | AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
+
+### 渐进增强客户端体验矩阵
+
+一套标准链接格式（`[label](eda://c/<id>)`）+ 标准 **MCP Resources** 通用所有客户端，并按客户端能力自动升级体验：
+
+| AI 客户端 | 集成层级 | 交互体验 | 接入方式 |
+| :--- | :--- | :--- | :--- |
+| **DeepSeek Harness（`0.2.2-rc.5+`）** | 官方 Cordis UI 插件（约 540 行） | 粘贴自动折叠为原生行内胶囊（`ReferenceChipNode`）、置顶 `@` 选择器、已发消息胶囊渲染、底部 `EDA` 快捷入口（零 DOM Hack） | 在 `cordis.patch.yml` 中增加单条配置（[`integrations/dsh-eda-bridge/`](integrations/dsh-eda-bridge/)） |
+| **Claude Code / VS Code Copilot** | 原生 **MCP Resources** | 通过 `@` / `#` 直接引用 `eda://c/<id>`、`eda://recent`、`eda://connections` 与模板 `eda://c/{id}` | 标准 `mcpServers`（`eda-runtime mcp serve`）或 HTTP `POST /mcp` |
+| **Codex / Cursor / Antigravity / 任意 MCP** | 通用 Markdown 短链接 | 直接粘贴 `[ADS · LNA_Stage1 · R1,C2](eda://c/7f3a9c)`，Agent 通过 `eda.context` 自动解析完整目标 | 标准 `mcpServers`（`eda-runtime mcp serve`）或内置 Codex 插件（[`plugins/eda-bridge-runtime/`](plugins/eda-bridge-runtime/)） |
+
+---
+
+## 3 分钟快速上手（`v0.5.0a1`）
+
+### 场景 A — 本机单机模式（AI 客户端与 ADS / AEDT 在同一台电脑）
 
 ```console
-# 1. 安装对应厂商 Bridge（务必加 --include-deps，确保 eda-runtime 命令同步进入 PATH）
-pipx install --include-deps ads-agent-bridge
-# 以及 / 或安装 AnsysEM：
-pipx install --include-deps ansysem-agent-bridge
+# 1. 安装所需厂商 Bridge（加 --include-deps 让 eda-runtime 自动进入 PATH）
+pipx install --include-deps "ads-agent-bridge==0.5.0a1"
+# 和/或：
+pipx install --include-deps "ansysem-agent-bridge==0.5.0a1"
 
-# 2. 自动发现并注册本机所有 ADS / AEDT 安装版本
+# 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
+ads-agent setup          # 和/或：ansysem-agent setup
 eda-runtime connect --local
-eda-runtime doctor
+eda-runtime doctor --probe
 ```
 
-### 场景 B — 本机笔记本运行 AI + 远程 Linux 服务器运行 ADS/AEDT（SSH）
+### 场景 B — 笔记本 AI 客户端 + 远程 Linux EDA 服务器（SSH）
 
-1. **在远程 Linux 服务器**安装对应 Bridge（`pipx install ads-agent-bridge` / `ansysem-agent-bridge`）并完成 `setup`。
-2. **在本机笔记本**安装 Runtime，一行命令自动探测并配置好远程 SSH 服务器（无需手动去服务器写启动脚本）：
+1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.5.0a1"` 和/或 `pipx install "ansysem-agent-bridge==0.5.0a1"`）并执行 `ads-agent setup` / `ansysem-agent setup`。
+2. **在本地笔记本上**：安装 `eda-bridge-runtime==0.5.0a1`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
 
 ```console
-python -m pip install "eda-bridge-runtime==0.3.0a1"
-eda-runtime connect --ssh user@eda-server
-eda-runtime ui   # 可选：打开 Web 控制台，并开启 SSH 选区自动同步到本机剪贴板
+python -m pip install "eda-bridge-runtime==0.5.0a1"
+eda-runtime connect --ssh user@eda-host --display :10
+eda-runtime doctor --probe
+
+# 可选：启动本机 /ui 控制台、Streamable HTTP /mcp，
+# 或按需开启远程 SSH 剪贴板镜像（默认关闭；最小间隔 1.5 s）
+eda-runtime serve --mirror-remote-clipboard
 ```
 
-### 接入你的 AI 客户端
+### 接入任意 MCP 客户端
 
-- **Antigravity / Claude Code / Cursor / 任意 MCP 客户端** — 将下面配置加入 `mcpServers`（客户端会自动按 stdio 拉起服务；仅使用本地 MCP 时**不需要**额外手动启动 `eda-runtime serve`）：
+将以下配置加入 **Claude Code**、**VS Code**、**Codex**、**Cursor**、**Antigravity** 或任意 MCP 宿主（客户端会自动拉起 stdio MCP，除非需要 `/ui`、HTTP `/mcp` 或 `--mirror-remote-clipboard`，否则无需手动运行 `eda-runtime serve`）：
 
 ```json
 {
   "mcpServers": {
     "eda-bridge-runtime": {
       "command": "eda-runtime",
-      "args": ["mcp", "serve", "--surface", "vnext"]
+      "args": ["mcp", "serve"]
     }
   }
 }
 ```
 
-- **Codex** — 一键安装隔离的 vNext Profile（不污染原有配置）：
+---
 
-```console
-eda-runtime agent-profile codex install --surface vnext
-```
+## 统一 MCP 接口与 Protocol v2
 
-- **DeepSeek Harness（仓库内置插件）** — `Sn` 芯片栏与变更卡片随本源码仓库一同提供在 [`integrations/dsh-eda-bridge/`](integrations/dsh-eda-bridge/) 目录（参见 [`cordis.patch.example.yml`](integrations/dsh-eda-bridge/cordis.patch.example.yml)，当前为仓库内置私有插件、未发 npm）。搭配使用时后台运行 `eda-runtime serve --port 0`。
-- **Pi Agent** — 通过 `eda-runtime agent-profile pi install --help` 查看安装方式。
+### 5 个统一 MCP 工具 + MCP Resources
+
+| 接口类型 | 名称 | 核心职责与安全边界 |
+| :--- | :--- | :--- |
+| **工具** | `eda.context` | 只读解析 `eda://c/<id>` Markdown 链接/URI/短 ID，列出近期捕获（`recent`）、连接列表（`connections`）及可选实时设计清单。 |
+| **工具** | `eda.docs` | 查询宿主机本地同版本官方文档（`query`/`get`/`status`）与静态 AST Python SDK 签名（`symbol`），私有文档绝不出宿主机。 |
+| **工具** | `eda.inspect` | 针对绑定实时会话执行严格只读的官方 ADS/AEDT Python 检查（零磁盘写入、零撤销栈污染）。 |
+| **工具** | `eda.run` | `mode="live_patch"`（原生撤销或 `branch_name` 分支隔离，绝不隐式保存）或 `mode="copy_solve"`（在独立副本上后台仿真并返回 `job_id`）。 |
+| **工具** | `eda.job` | 持久化任务管理：`status`、`wait`、`cancel`（清理隔离求解器完整进程树）与按 `patch_id` 执行 `rollback`。 |
+| **Resources** | `eda://c/{id}`、`eda://recent`、`eda://connections` | 标准 MCP `resources/list`、`resources/templates/list` 与 `resources/read`，返回 `eda.context-ref/v1` JSON。 |
+
+### `v0.5.0a1` 底层架构精要
+
+- **Protocol v2 双通道无阻塞传输（`eda-bridge.protocol/v2`）**：将 13 个规范操作拆分为独立**快通道**（`bridge.info`、`context.list`、`context.get`、`docs.*`、`job.status`、`job.cancel`）与**执行通道**（`eda.inspect`、`eda.live_patch`、`eda.copy_solve`、`eda.rollback`），扁平 `eda-runtime.response/v2` 响应包确保 EM/电路仿真运行期间查询文档与上下文仍保持毫秒级响应。
+- **纯标准库 Worker Kernel**：SSH 远程分发包仅包含 25 个纯标准库 `eda_bridge_runtime.kernel` 模块，彻底剔除远端无关的 UI、MCP 与客户端冗余。
+- **代码体量减半**：`v0.5.0a1` 彻底清除了旧弹窗、暂存队列、`S1..S50` 句柄、双代 MCP 与脆弱 DOM Hack，三仓累计删除约 4.6 万行历史包袱，同时补齐标准 MCP Resources 与独立 3D HFSS 一等支持。
 
 ---
 
-## 5 工具 MCP 能力与平台矩阵
+## 实测性能基线
 
-| AI 调用工具 | 职责说明 | 安全约束 |
-| --- | --- | --- |
-| `eda.context` | 解析 `[@eda:Sn ...]` 短句柄或旧版 `EDA_CONTEXT:v2:`，返回当前绑定工程与设计清单 | 只读，从不盲猜未绑定的前台窗口 |
-| `eda.docs` | 检索与当前软件版本一致的 ADS/AEDT 官方 API 文档与已验证配方 | 纯本地离线索引，私有帮助文档不出域 |
-| `eda.inspect` | 查看电路元件参数、叠层、端口、Setup 与扫频设置 | 严格只读，零磁盘改动 |
-| `eda.run` | 在打开窗口中执行可撤回的实时微调（`live_patch`），或在兄弟副本运行仿真（`copy_solve`） | 绝不隐式保存原工程；超時重试不重复创建对象 |
-| `eda.job` | 追踪长耗时 EM/电路求解进度、断网重连查询与干净取消任务 | 客户端断开或休眠均不丢失计算状态 |
+> **范围说明：** 以下数据均来自公开合成测试工程的有界实测（[public-readme-data-v1.json](evals/public-readme-data-v1.json)），不构成通用厂商速度排名。
 
-| 平台支持 | 覆盖范围 |
-| --- | --- |
-| **Keysight ADS** | ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览（DE 原理图/版图、DDS、Momentum）— [ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) |
-| **Ansys AEDT** | AEDT 2026 R1 实测通过（HFSS、HFSS 3D Layout、PyAEDT、PyEDB）— [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) |
-| **系统与连接方式** | Windows 10/11 与 Linux（单机本地或免密 SSH 远程集群） |
+### 受监管实时修改延迟（已绑定实时会话，支持即时回滚）
 
----
+![ADS 与 AEDT 受监管实时修改延迟实测](docs/assets/readme/supervised-live-edit-latency.png)
 
-## 实测性能与基准数据
-
-> **口径说明：** 下方数据均源自可复现合成测试工程的受限工程基线（[public-readme-data-v1.json](evals/public-readme-data-v1.json)），仅反映实测工步开销，不构成通用厂商排名。
-
-### 现场可控微调延迟（无需重启，随时单步回滚）
-
-![ADS 和 AEDT 中现场可控微调延迟对比图](docs/assets/readme/supervised-live-edit-latency.png)
-
-| 已验收的实时操作 | ADS 2026 Update 2.1 | AEDT 2026 R1 |
-| --- | ---: | ---: |
+| 已验收实时操作 | ADS 2026 Update 2.1 | AEDT 2026 R1 |
+| :--- | ---: | ---: |
 | 热态参数修改 | **93–187 ms** | **296–453 ms** |
-| 新建对象 + 立即回读 | 253 ms | 937 ms |
+| 新建对象 + 立即回读校验 | 253 ms | 937 ms |
 | 精确幂等重放（零重复对象） | 3 ms | 12 ms |
-| 局部补丁回滚（不隐式保存） | 21 ms | 204 ms |
-
-### 端到端完整工作流耗时（2026-08-30 冻结基线）
-
-![ADS 和 HFSS 完整工作流时间在 Agent 与 Bridge+EDA 之间的分布](docs/assets/readme/runtime-complete-workflow-time.png)
-
-- **ADS 电路 → 仿真数据 → 双页原生 DDS**（空白新建 6 实例电路、导出 31 行有限数据并全新重开矩形/极坐标 DDS）：Codex 总耗时 **40.594 s**（Bridge + EDA **5.157 s**），Pi 总耗时 **36.953 s**（Bridge + EDA **5.157 s**）。
-- **HFSS 3D Layout → 求解 → 原生报告**（空白新建三层两端口结构、求解 1–5 GHz 五频点并全新重开 Report）：Codex 总耗时 **242.657 s**（Bridge + EDA **209.360 s**），Pi 总耗时 **229.328 s**（Bridge + EDA **202.641 s**）。
-
-| 完整旅程 | Codex 总耗时 / Bridge + EDA | Pi 总耗时 / Bridge + EDA |
-| --- | ---: | ---: |
-| ADS 电路 → 数据 → 双页 DDS | 40.594 s / 5.157 s | 36.953 s / 5.157 s |
-| HFSS 布局 → 求解 → Report | 242.657 s / 209.360 s | 229.328 s / 202.641 s |
-
-![Codex 和 Pi Agent 在六项受限重复 EDA 测试中的总耗时对比](docs/assets/readme/codex-pi-bounded-tests.png)
-
-- 方法与解释边界详见 [2026-08-30 基线汇总](evals/BASELINE_2026-08-30_CODEX_PI_SUMMARY.md) 与 [图表生成脚本](scripts/render_public_readme_charts.py)。
-- 在另一次 2026-09-01 ADS 2027 对照实验中，Runtime MCP + Skills 总通过 **22/24**（知识检索 **18/18**，受管原生执行中位耗时 **2.379 s**），官方 MCP 为 **18/24**（无界面 AC 执行 **6/6**），详见 [ADS 2027 对比记录](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/BENCHMARK_ADS2027_HEADLESS_AC.md)。
-
----
-
-## 常见问题（FAQ）
+| 局部补丁回滚（零隐式保存） | 21 ms | 204 ms |
 
 <details>
-<summary><strong>1. 在 Codex、Antigravity 或 Claude Code 里使用前，需要手动运行 <code>eda-runtime serve</code> 吗？</strong></summary>
-<p>单机按标准 MCP 接入时<strong>不需要</strong>：客户端会自动通过 stdio 启动 <code>eda-runtime mcp serve --surface vnext</code>。当你希望打开 Environment Center Web 控制台、开启远程 SSH 选区自动同步到本机剪贴板、或对接 DeepSeek Harness 时，再运行 <code>eda-runtime ui</code> 或 <code>eda-runtime serve --port 0</code>。</p>
-</details>
+<summary><strong>历史端到端验收基线（2026-08-30 冻结基线 &amp; ADS 2027 对比）</strong></summary>
 
-<details>
-<summary><strong>2. AI 会不会误操作改坏我正在画的原理图或 HFSS 工程？</strong></summary>
-<p>默认不会。查询走严格只读 <code>eda.inspect</code>；现场微调全程处于可撤回事务/分支保护之下且绝不隐式保存；任何扫描或电磁求解都会先克隆隔离副本再运行。</p>
-</details>
+![ADS 与 HFSS 完整流程中 Agent 耗时与 Bridge+EDA 实际耗时拆分](docs/assets/readme/runtime-complete-workflow-time.png)
 
-<details>
-<summary><strong>3. 之前用习惯了右键复制长串 JSON（<code>EDA_CONTEXT:v2:</code>），升级后还能用吗？</strong></summary>
-<p>可以无缝混用。<code>eda.context</code> 同时支持新版极简 <code>[@eda:Sn ...]</code> 短句柄和旧版 <code>EDA_CONTEXT:v2:</code> / Base64 文本。</p>
-</details>
+| 端到端链路（2026-08-30 冻结基线） | Codex 总耗时 / Bridge+EDA | 对比客户端总耗时 / Bridge+EDA |
+| :--- | ---: | ---: |
+| ADS 建电路 → 仿真 → 双页 DDS（6 器件，31 有效行） | **40.594 s** / **5.157 s** | **36.953 s** / **5.157 s** |
+| HFSS 3D Layout → 求解 → 原生报告（5 频点 1–5 GHz） | 242.657 s / 209.360 s | 229.328 s / 202.641 s |
 
-<details>
-<summary><strong>4. 私有 PDK、客户模型和帮助文档会传到外部吗？</strong></summary>
-<p>不会。全部工程文件与文档索引留在 EDA 宿主机；控制服务仅绑定 <code>127.0.0.1</code>（跨机走你的 SSH 通道），对话中只传递选区句柄与校验摘要。</p>
+![六项有界重复 EDA 测试中的客户端耗时分布](docs/assets/readme/codex-pi-bounded-tests.png)
+
+- 完整测试方法与边界说明：[2026-08-30 基线总结](evals/BASELINE_2026-08-30_CODEX_PI_SUMMARY.md) · [图表生成脚本](scripts/render_public_readme_charts.py)。
+- 另一次 2026-09-01 ADS 2027 回归对比中，Runtime MCP + Skills 综合通过 **22/24**（知识检索 **18/18**；受监管原生执行中位 `2.379 s`），对比官方 ADS MCP 综合 **18/24**（无头 AC 执行 **6/6**）（[审计明细](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/BENCHMARK_ADS2027_HEADLESS_AC.md)）。
+
 </details>
 
 ---
 
-## 安全承诺与完整文档
+## 常见问题（FAQ）与文档索引
 
-- **严格本地环回（`127.0.0.1`）**、随机令牌鉴权、追加式结构化审计账本，且绝不隐式保存工程文件。
-- 缺少可选 Markdown 经验包时，Agent 依然可以通过受管事务调用匹配版本的官方 Python / AEL / PyAEDT / PyEDB API。
-- **延伸阅读**：[架构总览](docs/ARCHITECTURE.md) · [能力演进模型](docs/CAPABILITY_MODEL.md) · [原生执行与迁移](docs/NATIVE_EXECUTION.md) · [MCP 与 Codex 集成](docs/MCP_AND_CODEX.md) · [多端部署分工](docs/DEPLOYMENT_ROLES.md) · [公开验收汇总](docs/ACCEPTANCE.md) · [10 月核心验收](https://github.com/cottman99/eda-bridge-runtime/blob/v0.2.0a1/docs/VALIDATION_2026-10-23_NATIVE_CORE.md) · [协议 Schema](docs/schemas/request-v1.schema.json) · [更新日志](CHANGELOG.md)
+<details>
+<summary><strong>1. 使用 Claude Code、VS Code Copilot、Codex 或 Cursor 前需要手动启动 <code>eda-runtime serve</code> 吗？</strong></summary>
+<p>本机 stdio MCP 场景不需要：MCP 客户端会自动拉起 <code>eda-runtime mcp serve</code>。仅在需要 240 行 <code>/ui</code> 控制台、Streamable HTTP <code>POST /mcp</code>、SSE <code>/v1/events</code> 或按需 <code>--mirror-remote-clipboard</code> 时运行 <code>eda-runtime serve</code>。</p>
+</details>
 
-> **版本状态说明：** 当前为公开 Alpha 版本（`0.3.0a1`），建议先在测试或备份工程完成联通验证后再投入关键项目使用。
+<details>
+<summary><strong>2. AI 会悄悄覆盖或损坏我当前打开的 ADS 原理图或 HFSS 工程吗？</strong></summary>
+<p>不会。只读检查走 <code>eda.inspect</code>；实时微调通过 <code>eda.run(mode="live_patch")</code> 在可逆撤销/分支保护下执行且绝不隐式存盘；仿真扫描一律通过 <code>eda.run(mode="copy_solve")</code> 在独立副本上运行。</p>
+</details>
+
+<details>
+<summary><strong>3. EDA Bridge Runtime 会在后台持续轮询我的 EDA 窗口或剪贴板吗？</strong></summary>
+<p>默认完全不会。<code>Copy for AI</code> 仅在手动点击时原子落盘（<code>&lt;= 50 ms</code>）；远程 SSH 剪贴板镜像严格按需通过 <code>eda-runtime serve --mirror-remote-clipboard</code> 开启（走独立快通道，最小间隔 <code>1.5 s</code>）。</p>
+</details>
+
+<details>
+<summary><strong>4. 如何从 <code>v0.3.0a1</code> / <code>v0.4.0a1</code> 平滑升级？</strong></summary>
+<p>将三个包同步升级至 <code>0.5.0a1</code>，再重新执行 <code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧弹窗文件与多余工具栏按钮。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
+</details>
+
+- **协议契约与 Schema**：[Protocol v2 规范](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)
+- **客户端集成**：[DeepSeek Harness 插件（`integrations/dsh-eda-bridge/`）](integrations/dsh-eda-bridge/) · [Codex 插件（`plugins/eda-bridge-runtime/`）](plugins/eda-bridge-runtime/)
+- **配套厂商桥接与记录**：[ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) · [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) · [验收记录](docs/ACCEPTANCE.md) · [更新日志](CHANGELOG.md)

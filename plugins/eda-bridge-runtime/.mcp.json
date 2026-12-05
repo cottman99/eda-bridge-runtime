@@ -2,7 +2,7 @@
   "mcpServers": {
     "eda-bridge-runtime": {
       "command": "eda-runtime",
-      "args": ["mcp", "serve", "--surface", "vnext"]
+      "args": ["mcp", "serve"]
     }
   }
 }

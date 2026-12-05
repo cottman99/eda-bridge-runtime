@@ -1,4 +1,4 @@
-"""Durable job state independent of a client connection."""
+"""Durable worker job state independent of a client connection."""
 
 from __future__ import annotations
 
@@ -10,15 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ExecutionError
+from .lease import LeaseStore
 from .ledger import ExecutionLedger
 from .protocol import RequestEnvelope, utc_now
 from .redaction import redact
+from .resources import runtime_home
 
 _TRANSITIONS = {
     "queued": {"running", "cancelled", "orphaned"},
-    "running": {"passed", "failed", "cancelled", "orphaned", "uncertain"},
-    "uncertain": {"passed", "failed"},
+    "running": {"completed", "passed", "failed", "cancelled", "orphaned", "uncertain"},
+    "uncertain": {"completed", "passed", "failed"},
     "orphaned": {"failed", "cancelled"},
+    "completed": set(),
     "passed": set(),
     "failed": set(),
     "cancelled": set(),
@@ -26,8 +29,13 @@ _TRANSITIONS = {
 
 
 class JobStore:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, resource_path: str | Path | None = None):
         self.path = Path(path)
+        self.resource_path = (
+            Path(resource_path)
+            if resource_path is not None
+            else runtime_home() / "resources.sqlite3"
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(self.path, timeout=30)
         self.connection.row_factory = sqlite3.Row
@@ -52,7 +60,7 @@ class JobStore:
 
     def submit(self, request: RequestEnvelope) -> dict[str, Any]:
         request.require_idempotency()
-        job_id = f"job_{uuid.uuid4().hex}"
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
         now = utc_now()
         self.connection.execute("BEGIN IMMEDIATE")
         try:
@@ -106,7 +114,7 @@ class JobStore:
             now = utc_now()
             result_json = (
                 json.dumps(redact(detail), sort_keys=True)
-                if state in {"passed", "failed", "uncertain", "cancelled"}
+                if state in {"completed", "passed", "failed", "uncertain", "cancelled"}
                 else None
             )
             self.connection.execute(
@@ -153,8 +161,9 @@ class JobStore:
             raise KeyError(job_id)
         return RequestEnvelope.from_dict(json.loads(row["request_json"]))
 
-    def cancel(self, job_id: str, purpose: str) -> dict[str, Any]:
-        if not purpose.strip():
+    def cancel(self, job_id: str, purpose: str = "User requested cancellation") -> dict[str, Any]:
+        reason = str(purpose or "").strip()
+        if not reason:
             raise ValueError("Cancellation requires a purpose")
         self.connection.execute("BEGIN IMMEDIATE")
         with self.connection:
@@ -163,7 +172,7 @@ class JobStore:
                 return job
             self.connection.execute(
                 "INSERT OR IGNORE INTO job_cancellations VALUES (?, ?, ?)",
-                (job_id, purpose, utc_now()),
+                (job_id, reason, utc_now()),
             )
             if job["state"] == "queued":
                 self.connection.execute(
@@ -173,7 +182,7 @@ class JobStore:
             self._event(
                 job_id,
                 "cancelled" if job["state"] == "queued" else "running",
-                {"event": "cancellation.requested", "purpose": purpose},
+                {"event": "cancellation.requested", "purpose": reason},
             )
         return self.get(job_id)
 
@@ -196,20 +205,13 @@ class JobStore:
         return self.events(job_id)[-1]
 
     def recover_orphans(self) -> list[dict[str, Any]]:
-        """Mark jobs whose recorded detached worker no longer exists.
-
-        Recovery is deliberately observational: it never replays a job. An adapter or
-        operator must explicitly decide whether an orphan is safe to resume.
-        """
+        """Mark jobs whose recorded detached worker no longer exists."""
         rows = self.connection.execute(
             "SELECT job_id, state FROM jobs WHERE state IN ('queued', 'running')"
         ).fetchall()
         recovered = []
         for row in rows:
             job_id = str(row["job_id"])
-            # Recheck under the same write lock used to claim/finish a job.
-            # A duplicate submitter can record a losing spawn after the actual
-            # worker started; only the claimed owner represents a running job.
             self.connection.execute("BEGIN IMMEDIATE")
             with self.connection:
                 current = self.get(job_id)
@@ -230,7 +232,7 @@ class JobStore:
                         if event["detail"].get("event") == "worker.spawned"
                     ]
                 )
-                if not pids or any(_pid_is_alive(int(pid)) for pid in pids):
+                if not pids or any(pid_is_alive(int(pid)) for pid in pids):
                     continue
                 self.connection.execute(
                     "UPDATE jobs SET state = 'orphaned', updated_at = ? WHERE job_id = ?",
@@ -240,15 +242,15 @@ class JobStore:
                     job_id, "orphaned", {"event": "worker.orphaned", "last_pid": int(pids[-1])}
                 )
             recovered.append(self.get(job_id))
-            from .connections import runtime_home
-            from .lease import LeaseStore
-
-            resources = LeaseStore(runtime_home() / "resources.sqlite3")
+            resources = LeaseStore(self.resource_path)
             try:
-                resources.mark_owner_uncertain(self.request(job_id).run_id)
+                resources.mark_owner_uncertain(self.request(job_id).request_id)
             finally:
                 resources.connection.close()
         return recovered
+
+    def close(self) -> None:
+        self.connection.close()
 
     @staticmethod
     def _job(row: sqlite3.Row) -> dict[str, Any]:
@@ -256,7 +258,6 @@ class JobStore:
         return {
             "job_id": row["job_id"],
             "request_id": row["request_id"],
-            "run_id": request["run_id"],
             "idempotency_key": row["idempotency_key"],
             "state": row["state"],
             "request": redact(request),
@@ -266,7 +267,8 @@ class JobStore:
         }
 
 
-def _pid_is_alive(pid: int) -> bool:
+def pid_is_alive(pid: int) -> bool:
+    """Return True if a local OS process with the given PID is still running."""
     if pid <= 0:
         return False
     if os.name == "nt":
@@ -296,7 +298,8 @@ def _pid_is_alive(pid: int) -> bool:
     except PermissionError:
         return True
     except OSError:
-        # Windows reports an invalid or stale PID as a generic OSError
-        # (commonly WinError 87) rather than ProcessLookupError.
         return False
     return True
+
+
+_pid_is_alive = pid_is_alive

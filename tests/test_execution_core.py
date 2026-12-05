@@ -7,13 +7,12 @@ import pytest
 from eda_bridge_runtime import AdapterResult, ExecutionLedger, RequestEnvelope, Runtime
 from eda_bridge_runtime.admission import assert_admission
 from eda_bridge_runtime.errors import ExecutionError
-from eda_bridge_runtime.jobs import JobStore, _pid_is_alive
+from eda_bridge_runtime.jobs import JobStore, pid_is_alive
 from eda_bridge_runtime.process_execution import run_owned_process
 
 
 def request(project, *, key="one", **payload):
     return RequestEnvelope(
-        purpose="Verify worker coordination",
         target={"eda": "test", "project": str(project)},
         operation="native.execute",
         idempotency_key=key,
@@ -35,13 +34,14 @@ def test_two_connections_share_host_coordination_and_run_sequentially(tmp_path, 
             if value.idempotency_key == "first":
                 entered.set()
                 assert release.wait(5)
-            return AdapterResult(status="passed", result={"observed": value.idempotency_key})
+            return AdapterResult(status="completed", result={"observed": value.idempotency_key})
 
     def run(name):
         runtime = Runtime(ExecutionLedger(tmp_path / name / "ledger.sqlite3"))
         runtime.register("test", Vendor())
         response = runtime.execute(request(tmp_path / "same-project", key=name))
-        assert response.status == "passed"
+        assert response.status == "completed"
+        assert response.ok is True
 
     first = threading.Thread(target=run, args=("first",))
     second = threading.Thread(target=run, args=("second",))
@@ -69,11 +69,21 @@ def test_uncertain_execution_blocks_new_work_and_duplicate_never_replays(tmp_pat
             tickets.append(context.admission)
             raise ExecutionError("execution_uncertain", "Lost vendor completion", uncertain=True)
 
-    runtime = Runtime(ExecutionLedger(tmp_path / "ledger.sqlite3"))
+    runtime = Runtime(
+        ExecutionLedger(tmp_path / "ledger.sqlite3"),
+        resource_path=tmp_path / "host" / "resources.sqlite3",
+    )
     runtime.register("test", Vendor())
     initial = request(tmp_path / "project")
-    assert runtime.execute(initial).status == "uncertain"
-    assert runtime.execute(request(tmp_path / "project")).status == "uncertain"
+    first_resp = runtime.execute(initial)
+    assert first_resp.status == "failed"
+    assert first_resp.error["code"] == "execution_uncertain"
+    assert first_resp.error["details"]["execution_uncertain"] is True
+
+    dup_resp = runtime.execute(request(tmp_path / "project"))
+    assert dup_resp.status == "failed"
+    assert dup_resp.data["deduplicated"] is True
+
     rejected = runtime.execute(
         request(tmp_path / "project", key="different", queue_timeout_seconds=0)
     )
@@ -84,7 +94,7 @@ def test_uncertain_execution_blocks_new_work_and_duplicate_never_replays(tmp_pat
 
 
 def test_job_identity_includes_operational_secrets_before_redaction(tmp_path):
-    store = JobStore(tmp_path / "jobs.sqlite3")
+    store = JobStore(tmp_path / "jobs.sqlite3", resource_path=tmp_path / "resources.sqlite3")
     store.submit(request(tmp_path / "project", release_handle="handle-A"))
     with pytest.raises(ExecutionError) as error:
         store.submit(request(tmp_path / "project", release_handle="handle-B"))
@@ -97,18 +107,19 @@ def test_owned_worker_deadline_is_portable_and_stops_its_process(tmp_path):
     script.write_text(
         "import os, pathlib, time\npathlib.Path("
         + repr(str(pid_path))
-        + ").write_text(str(os.getpid()))\nprint('worker started', flush=True)\ntime.sleep(30)\n"
+        + ").write_text(str(os.getpid()))\nprint('worker started', flush=True)\ntime.sleep(30)\n",
+        encoding="utf-8",
     )
     with pytest.raises(ExecutionError) as error:
         run_owned_process(
             [sys.executable, str(script)], timeout=0.5, log_path=str(tmp_path / "worker.log")
         )
     assert error.value.uncertain
-    assert not _pid_is_alive(int(pid_path.read_text()))
-    assert "worker started" in (tmp_path / "worker.log").read_text()
+    assert not pid_is_alive(int(pid_path.read_text(encoding="utf-8")))
+    assert "worker started" in (tmp_path / "worker.log").read_text(encoding="utf-8")
 
 
-def test_missing_sdk_is_an_environment_fact(tmp_path, monkeypatch):
+def test_missing_sdk_is_an_environment_fact():
     from eda_bridge_runtime.errors import error_facts
 
     facts = error_facts(ModuleNotFoundError("No module named 'vendor_sdk'"))
@@ -116,7 +127,7 @@ def test_missing_sdk_is_an_environment_fact(tmp_path, monkeypatch):
     assert facts["phase"] == "environment"
 
 
-def test_standard_library_program_can_call_unwrapped_object_method(tmp_path):
+def test_standard_library_program_can_call_unwrapped_object_method():
     from eda_bridge_runtime.python_execution import execute_python
 
     class Official:

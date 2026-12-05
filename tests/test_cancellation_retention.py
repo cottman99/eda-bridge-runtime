@@ -10,9 +10,8 @@ from eda_bridge_runtime.retention import retain_stage
 
 
 def test_queued_cancellation_is_durable_and_not_replayable(tmp_path):
-    store = JobStore(tmp_path / "jobs.sqlite3")
+    store = JobStore(tmp_path / "jobs.sqlite3", resource_path=tmp_path / "resources.sqlite3")
     request = RequestEnvelope(
-        purpose="Test cancellation",
         target={"eda": "test"},
         operation="native.execute",
         payload={},
@@ -26,6 +25,7 @@ def test_queued_cancellation_is_durable_and_not_replayable(tmp_path):
 
 
 def test_owned_process_observes_cancellation(tmp_path):
+    del tmp_path
     with cancellation_scope(lambda: True), pytest.raises(ExecutionError) as error:
         run_owned_process([sys.executable, "-c", "import time; time.sleep(20)"], timeout=30)
     assert error.value.code == "cancellation_requested"
@@ -35,7 +35,7 @@ def test_owned_process_observes_cancellation(tmp_path):
 def test_retention_preserves_unknown_and_uncertain_directories(tmp_path):
     user = tmp_path / "user-data"
     user.mkdir()
-    (user / "source").write_text("preserve")
+    (user / "source").write_text("preserve", encoding="utf-8")
     uncertain = tmp_path / "uncertain"
     uncertain.mkdir()
     retain_stage(uncertain, uncertain=True, keep=1)

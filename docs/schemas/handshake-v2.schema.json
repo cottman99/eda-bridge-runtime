@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cottman99/eda-bridge-runtime/handshake-v2.schema.json",
+  "title": "EDA Bridge Wire Handshake v2",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "version"],
+      "properties": {
+        "protocol": { "const": "eda-runtime.handshake/v2" },
+        "version": { "const": 2 }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["protocol", "version", "bridge", "bridge_version", "fast_ops"],
+      "properties": {
+        "protocol": { "const": "eda-runtime.handshake/v2" },
+        "version": { "const": 2 },
+        "bridge": { "type": "string", "minLength": 1 },
+        "bridge_version": { "type": "string", "minLength": 1 },
+        "fast_ops": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

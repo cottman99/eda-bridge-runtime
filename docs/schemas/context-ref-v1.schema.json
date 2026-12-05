@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cottman99/eda-bridge-runtime/context-ref-v1.schema.json",
+  "title": "Unified EDA Context Reference (eda.context-ref/v1)",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "uri",
+    "label",
+    "markdown",
+    "eda",
+    "hostname",
+    "captured_at",
+    "scope",
+    "workspace_or_project",
+    "design_or_cellview"
+  ],
+  "properties": {
+    "schema": { "const": "eda.context-ref/v1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]{6,16}$" },
+    "uri": { "type": "string", "pattern": "^eda://c/[a-z0-9]{6,16}$" },
+    "label": { "type": "string", "minLength": 1 },
+    "markdown": { "type": "string", "pattern": "^\\[[^\\]\\n]+\\]\\(eda://c/[a-z0-9]{6,16}\\)$" },
+    "eda": { "type": "string", "minLength": 1 },
+    "eda_version": { "type": ["string", "null"] },
+    "hostname": { "type": "string", "minLength": 1 },
+    "captured_at": { "type": "string", "minLength": 1 },
+    "scope": {
+      "type": "string",
+      "enum": ["selection", "design", "workspace", "project", "branch", "dds"]
+    },
+    "workspace_or_project": { "type": "string" },
+    "design_or_cellview": { "type": "string" },
+    "editor": { "type": ["string", "null"] },
+    "session": {
+      "type": "object",
+      "properties": {
+        "pid": { "type": ["integer", "null"] },
+        "port": { "type": ["integer", "null"] },
+        "display": { "type": ["string", "null"] },
+        "session_id": { "type": ["string", "null"] }
+      }
+    },
+    "selection": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "branch_items": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "bbox_uu": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "type": "number" }
+        }
+      ]
+    },
+    "revision": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string" },
+            "value": { "type": "string" },
+            "stat_mtime_ns": { "type": ["integer", "null"] }
+          }
+        }
+      ]
+    }
+  }
+}
