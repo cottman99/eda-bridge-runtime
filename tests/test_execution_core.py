@@ -139,3 +139,35 @@ def test_standard_library_program_can_call_unwrapped_object_method():
         "    return {'value': api.newly_added_method(statistics.mean([1, 3]))}\n"
     }
     assert execute_python(program, Official(), {}) == {"value": 3}
+
+
+def test_read_only_execution_emits_empty_admission_and_no_scope_ticket(tmp_path, monkeypatch):
+    from eda_bridge_runtime.execution_scope import current_execution
+
+    monkeypatch.setenv("EDA_RUNTIME_HOME", str(tmp_path / "host"))
+    seen = {}
+
+    class ReadOnlyVendor:
+        name, version = "ro", "1"
+
+        @staticmethod
+        def requires_admission(_request):
+            return False
+
+        def execute(self, _value, context):
+            seen["admission"] = context.admission
+            seen["scope"] = current_execution()
+            return AdapterResult(status="completed", result={"ok": True})
+
+    runtime = Runtime(ExecutionLedger(tmp_path / "ledger.sqlite3"))
+    runtime.register("ro", ReadOnlyVendor())
+    req = RequestEnvelope(
+        target={"eda": "ro"},
+        operation="eda.inspect",
+        idempotency_key=None,
+        payload={"code": "result = 1"},
+    )
+    resp = runtime.execute(req)
+    assert resp.ok is True
+    assert seen["admission"] == {}
+    assert seen["scope"] is None

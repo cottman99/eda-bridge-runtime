@@ -6,6 +6,7 @@ import contextlib
 import json
 import sys
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TextIO
@@ -185,17 +186,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "eda.run",
-        "title": "Execute Reversible Live Patch or Detached Copy-Solve",
+        "title": "Run Live Action, In-Place Background Solve, or Opt-In Copy-Solve",
         "description": (
-            "Execute a mutating EDA Python program in mode='live_patch' (reversible live edit) "
-            "or mode='copy_solve' (detached background solve on an isolated copy)."
+            "Execute an EDA Python program directly on the currently open workspace "
+            "(mode='live', default; alias 'live_patch'), run a long simulation in the background "
+            "in-place without cloning the workspace (mode='background'), or explicitly clone an "
+            "isolated sandbox copy for parallel/destructive experiments (mode='copy_solve')."
         ),
         "inputSchema": _obj_schema(
             {
                 "mode": {
                     "type": "string",
-                    "enum": ["live_patch", "copy_solve"],
-                    "description": "Execution mode: reversible live_patch or detached copy_solve.",
+                    "enum": ["live", "background", "copy_solve", "live_patch"],
+                    "description": (
+                        "Execution mode: 'live' (default; alias 'live_patch') operates directly "
+                        "on the open workspace with native undo; 'background' runs detached "
+                        "in-place without copying the workspace; 'copy_solve' creates an opt-in "
+                        "isolated sandbox copy."
+                    ),
                 },
                 "code": {
                     "type": "string",
@@ -223,7 +231,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "branch_name": {
                     "type": "string",
                     "description": (
-                        "Optional sibling branch/cell name for branched live_patch edits."
+                        "Optional sibling branch/cell name inside the same workspace for "
+                        "live edits."
                     ),
                 },
                 "max_runtime_seconds": {
@@ -237,7 +246,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "maximum": 86400,
                 },
             },
-            ("mode", "code"),
+            ("code",),
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
@@ -565,7 +574,7 @@ class MCPHandler:
                 )
             elif name == "eda.run":
                 data = self.control.run(
-                    mode=str(args.get("mode") or ""),
+                    mode=str(args.get("mode") or "live"),
                     code=str(args.get("code") or ""),
                     ref=args.get("ref"),
                     connection=args.get("connection"),
@@ -642,13 +651,20 @@ def serve_mcp_stdio(
 
     def _watch_loop() -> None:
         last_fp: tuple[Any, ...] | None = None
+        last_remote_poll = 0.0
         while not stop_event.wait(max(0.05, float(watch_interval_seconds))):
             if not initialized_event.is_set():
                 continue
             if last_fp is None:
                 last_fp = baseline_fp[0]
+            now = time.monotonic()
+            should_poll_remote = (now - last_remote_poll) >= 3.0 and any(
+                spec.kind == "ssh" for spec in active_control.registry.list()
+            )
+            if should_poll_remote:
+                last_remote_poll = now
             try:
-                fp = active_control.resource_fingerprint()
+                fp = active_control.resource_fingerprint(poll_remote=should_poll_remote)
             except Exception:
                 continue
             if last_fp is None:

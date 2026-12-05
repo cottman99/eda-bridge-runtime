@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0a3 - 2026-12-06
+
+- **Fix read-only empty-admission bug (`runtime.py` + `execution_scope.py`)**: Stop emitting truthy `{"store": ..., "leases": []}` tickets into `execution_scope` on non-mutating requests, fixing live ADS `bridge.info` session reachability probing and `eda.inspect` execution.
+- **Fix HFSS 3D Layout / AEDT sub-tool routing (`connections.py`)**: Normalize `hfss3dlayout`, `hfss 3d layout`, `maxwell*`, `q3d*`, `siwave`, `icepak`, `circuit`, `twinbuilder`, `edb`, and `pyedb` to `ansysem` so `Copy for AI` refs from HFSS 3D Layout route directly into `eda.inspect(ref=...)` and `eda.run(ref=...)`.
+- **Direct current-workspace first (`eda.run`)**: Add `mode="live"` (default, alias `live_patch`) and `mode="background"` (in-place detached background solve with `isolate_copy=False`, no workspace directory cloning) while keeping `mode="copy_solve"` as an explicit opt-in isolated copy (`isolate_copy=True`). Allow `strategy="in_place"` and optional `validation.program` (`promotion="direct"`) in `validate_native_program`.
+- **Fresher remote `@` mentions**: Force fresh `context.list` pull on empty `@` queries (`search_mentions(query="")`) and periodically poll SSH fast lanes in `serve_mcp_stdio()` so remote `Copy for AI` captures also emit `notifications/resources/list_changed`.
+
 ## 0.5.0a2 - 2026-12-05
 
 - **Native Codex Desktop App & Codex VS Code `@` mentions + inline capsules (zero client plugin)**: Advertise `openai/mentions` in both `capabilities.extensions` and `capabilities.experimental` backed by read-only `eda.context(query=...)` returning strict `{"items": [...]}` resource candidates (`eda://c/<id>` + `eda://live/<connection>`). Verified end-to-end against live `codex.exe app-server`.

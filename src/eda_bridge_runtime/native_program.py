@@ -354,18 +354,28 @@ def validate_native_program(value: Any) -> dict[str, Any]:
                 "observe programs cannot declare writes, staging, promotion, or fingerprints"
             )
     elif mode in {"background", "offline"}:
-        if not read_paths or not write_paths:
-            raise ValueError("staged mutations require declared read and write paths")
-        if strategy != "adapter_staging" or promotion != "on_validation":
-            raise ValueError("staged mutations require adapter_staging and on_validation")
-        if (
-            set(fingerprints) != set(read_paths)
-            or not fresh_reopen
-            or normalized_validation is None
-        ):
-            raise ValueError(
-                "staged mutations require source fingerprints, fresh reopen, and validation code"
-            )
+        if not read_paths:
+            raise ValueError("background/offline mutations require declared read paths")
+        if strategy == "in_place":
+            if promotion != "none":
+                raise ValueError("in_place mutations must set promotion='none'")
+        elif strategy == "adapter_staging":
+            if not write_paths:
+                raise ValueError("staged mutations require declared read and write paths")
+            if promotion == "on_validation":
+                if (
+                    set(fingerprints) != set(read_paths)
+                    or not fresh_reopen
+                    or normalized_validation is None
+                ):
+                    raise ValueError(
+                        "staged mutations require source fingerprints, fresh reopen, "
+                        "and validation code"
+                    )
+            elif promotion != "direct":
+                raise ValueError("staged mutations require promotion 'on_validation' or 'direct'")
+        else:
+            raise ValueError("background/offline mutations require 'in_place' or 'adapter_staging'")
     else:
         if strategy not in {"none", "vendor_transaction"} or promotion != "none":
             raise ValueError(
