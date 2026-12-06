@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Keysight ADS 或 Ansys HFSS 内右键点击 <em>Copy for AI</em>，粘贴一条紧凑 <code>eda://c/…</code> 短链接到任意 AI 对话框——本地与远程多窗口自由混排，实时修改可一键撤销，耗时仿真严格隔离。</strong>
+  <strong>在 Keysight ADS 或 Ansys HFSS 内右键点击 <em>Copy for AI</em>，粘贴一条紧凑 <code>eda://c/…</code> 短链接到任意 AI 对话框——本地与远程多窗口自由混排，默认直连当前工程、纯编辑可撤销，是否隔离留底完全由你决定。</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="在一条对话中混用本地 Keysight ADS 与远程 SSH Ansys HFSS 原生行内胶囊" width="820">
 </p>
 
-**EDA Bridge Runtime（`v0.5.0a5`）** 是开源的 **Model Context Protocol（MCP）服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，让 **Windows、macOS 或 Linux** 主控端上的 **Codex Desktop App & VS Code**、**DeepSeek Harness**、**Claude Desktop**、**Claude Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat**、**ZCode**、**WorkBuddy**、**Antigravity**、**Cursor** 等主流 AI 客户端，安全连接至 **Windows / Linux** 宿主机上的 **Keysight ADS**（DE 原理图/版图、DDS、Momentum EM）与 **Ansys Electronics Desktop（AEDT）**（3D HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。
+**EDA Bridge Runtime（`v0.5.0a6`）** 是开源的 **Model Context Protocol（MCP）服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，让 **Windows、macOS 或 Linux** 主控端上的 **Codex Desktop App & VS Code**、**DeepSeek Harness**、**Claude Desktop**、**Claude Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat**、**ZCode**、**WorkBuddy**、**Antigravity**、**Cursor** 等主流 AI 客户端，安全连接至 **Windows / Linux** 宿主机上的 **Keysight ADS**（DE 原理图/版图、DDS、Momentum EM）与 **Ansys Electronics Desktop（AEDT）**（3D HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。
 
 告别 EDA 内复杂弹窗与暂存队列——整个 EDA 界面只保留**一个 `Copy for AI` 动作**（或在 AI 对话框里直接输入 **`@`** 实时检索在线会话与最近捕获），复制原生胶囊友好链接并由规范 `eda://c/<id>` / `eda://live/<connection>` **MCP Resources** 驱动，私有 PDK、工程与官方文档始终留在 EDA 宿主机本地。
 
@@ -43,7 +43,7 @@ flowchart LR
 
 ---
 
-## 实景效果与卡片 / 链接 / `/ui` 解读指南（`v0.5.0a5`）
+## 实景效果与卡片 / 链接 / `/ui` 解读指南（`v0.5.0a6`）
 
 ### 1. Codex Desktop App 与 DeepSeek Harness（`DSH`）实景对照：`@` 触发与粘贴链接
 
@@ -114,19 +114,19 @@ flowchart LR
 
 ## 生态组件与实机核验客户端矩阵
 
-### 配套厂商 Bridge（三仓统一对齐 `v0.5.0a5`）
+### 配套厂商 Bridge（Protocol v2 — `v0.5.0a6`）
 
 | 软件包 | 定位 | 支持平台与核心能力 |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.5.0a5`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a5`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a5`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.5.0a6`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a6`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a6`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
 以下每一行均基于本机已安装客户端二进制/前端源码与实机协议核验结果整理：
 
-| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.5.0a5`） | 推荐 `EDA_COPY_LINK_FORMAT` |
+| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.5.0a6`） | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
 | **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
@@ -144,15 +144,15 @@ flowchart LR
 
 ---
 
-## 3 分钟快速上手（`v0.5.0a5`）
+## 3 分钟快速上手（`v0.5.0a6`）
 
 ### 场景 A — 本机单机模式（AI 客户端与 ADS / AEDT 在同一台电脑）
 
 ```console
 # 1. 安装所需厂商 Bridge（加 --include-deps 让 eda-runtime 自动进入 PATH）
-pipx install --include-deps "ads-agent-bridge==0.5.0a5"
+pipx install --include-deps "ads-agent-bridge==0.5.0a6"
 # 和/或：
-pipx install --include-deps "ansysem-agent-bridge==0.5.0a5"
+pipx install --include-deps "ansysem-agent-bridge==0.5.0a6"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
 ads-agent setup          # 和/或：ansysem-agent setup
@@ -162,11 +162,11 @@ eda-runtime doctor --probe
 
 ### 场景 B — Windows / macOS / Linux 主控笔记本 + 远程 Linux EDA 服务器（SSH）
 
-1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.5.0a5"` 和/或 `pipx install "ansysem-agent-bridge==0.5.0a5"`）并执行 `ads-agent setup` / `ansysem-agent setup`。
-2. **在本地主控电脑（Windows / macOS / Linux）上**：安装 `eda-bridge-runtime==0.5.0a5`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
+1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.5.0a6"` 和/或 `pipx install "ansysem-agent-bridge==0.5.0a6"`）并执行 `ads-agent setup` / `ansysem-agent setup`。
+2. **在本地主控电脑（Windows / macOS / Linux）上**：安装 `eda-bridge-runtime==0.5.0a6`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
 
 ```console
-python -m pip install "eda-bridge-runtime==0.5.0a5"
+python -m pip install "eda-bridge-runtime==0.5.0a6"
 eda-runtime connect --ssh user@eda-host --display :10
 eda-runtime doctor --probe
 
@@ -205,7 +205,7 @@ eda-runtime serve --mirror-remote-clipboard
 | **工具** | `eda.job` | 持久化任务管理：`status`、`wait`、`cancel`（清理隔离求解器完整进程树）与按 `patch_id` 执行 `rollback`。 |
 | **Resources** | `eda://c/{id}`、`eda://live/{connection}`、`eda://recent`、`eda://connections` | 标准 MCP `resources/list`、`resources/templates/list`、`resources/read`，以及新捕获落盘时实时推送 `notifications/resources/list_changed`。 |
 
-### `v0.5.0a5` 底层架构精要
+### `v0.5.0a6` 底层架构精要
 
 - **Protocol v2 双通道无阻塞传输（`eda-bridge.protocol/v2`）**：将 13 个规范操作拆分为独立**快通道**（`bridge.info`、`context.list`、`context.get`、`docs.*`、`job.status`、`job.cancel`）与**执行通道**（`eda.inspect`、`eda.live_patch`、`eda.copy_solve`、`eda.rollback`），扁平 `eda-runtime.response/v2` 响应包确保 EM/电路仿真运行期间查询文档与上下文仍保持毫秒级响应。
 - **纯标准库 Worker Kernel**：SSH 远程分发包仅包含 25 个纯标准库 `eda_bridge_runtime.kernel` 模块，彻底剔除远端无关的 UI、MCP 与客户端冗余。
@@ -256,7 +256,7 @@ eda-runtime serve --mirror-remote-clipboard
 
 <details>
 <summary><strong>2. AI 会悄悄覆盖或损坏我当前打开的 ADS 原理图或 HFSS 工程吗？</strong></summary>
-<p>不会。只读检查走 <code>eda.inspect</code>；直连实时修改通过 <code>eda.run(mode="live")</code> 在原生撤销 / <code>branch_name</code> 分支保护下执行且绝不隐式存盘；后台仿真默认通过 <code>eda.run(mode="background")</code> 零复制原位运行（产物写入独立运行目录），也可按需使用 <code>eda.run(mode="copy_solve")</code> 在有界隔离副本上执行。</p>
+<p>只读检查走严格只读的 <code>eda.inspect</code>；纯编辑修改（<code>eda.run(mode="live")</code>）走原生 <code>Ctrl+Z</code> / <code>Undo</code> 且桥接层绝不替你自动存盘。但在原位启动求解（<code>mode="background"</code>）时，会遵循各 EDA 自身的原生落盘行为（ADS 生成网表/仿真与 HFSS <code>Analyze</code> 会保存工程或更新磁盘上的仿真结果）。由于 EDA 层次化结构（cellview、cell、testbench 引用、共享衬底、工程级 <code>$var</code>）不存在统一的“自动分支”语义，桥接层绝不替你乱猜或静默拷贝几 GB 工程——需要保护已有高耗时场解/数据时，请先在 ADS/AEDT 内切好副本再点 <code>Copy for AI</code>，或明确口头要求使用 <code>branch_name</code> / <code>mode="copy_solve"</code>。</p>
 </details>
 
 <details>
@@ -266,7 +266,7 @@ eda-runtime serve --mirror-remote-clipboard
 
 <details>
 <summary><strong>4. 如何从 <code>v0.3.0a1</code> / <code>v0.4.0a1</code> 平滑升级？</strong></summary>
-<p>将三个包同步升级至 <code>0.5.0a5</code>，再重新执行 <code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧弹窗文件与多余工具栏按钮。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
+<p>升级至 <code>0.5.0a6</code>（Protocol v2）后重新执行 <code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧弹窗文件与多余工具栏按钮。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
 </details>
 
 - **协议契约与 Schema**：[Protocol v2 规范](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)

@@ -50,7 +50,7 @@ def test_build_stdlib_bundle_ships_only_worker_kernel_and_imports_cleanly(tmp_pa
             (
                 "import sys; sys.path.insert(0, sys.argv[1]); "
                 "import eda_bridge_runtime as r, eda_bridge_runtime.kernel as k; "
-                "assert r.__version__ == '0.5.0a5'; "
+                "assert r.__version__ == '0.5.0a6'; "
                 "assert k.pid_is_alive(0) is False; "
                 "assert 'context.get' in k.FAST_OPS"
             ),
