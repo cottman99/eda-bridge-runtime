@@ -465,8 +465,9 @@ def test_provisioner_local_and_ssh_virtuoso_planning(
         virtuoso_roots=[str(ic618), str(ic251)],
         verify=False,
     )
-    assert len(local_multi["registered"]) == 2
-    assert {s["connection_id"] for s in local_multi["registered"]} == {
+    virt_registered = [s for s in local_multi["registered"] if s["eda"] == "cadence-virtuoso"]
+    assert len(virt_registered) == 2
+    assert {s["connection_id"] for s in virt_registered} == {
         "local-virtuoso",
         "local-virtuoso-ic251",
     }
@@ -575,8 +576,9 @@ def test_cli_virtuoso_root_doctor_and_local_api_connect(
     )
     conn_out = json.loads(capsys.readouterr().out)
     assert conn_out["status"] == "connected"
-    assert conn_out["registered"][0]["eda"] == "cadence-virtuoso"
-    assert conn_out["registered"][0]["env"]["CDS_INST_DIR"] == str(ic_dir)
+    virt_cli = [s for s in conn_out["registered"] if s["eda"] == "cadence-virtuoso"]
+    assert len(virt_cli) == 1
+    assert virt_cli[0]["env"]["CDS_INST_DIR"] == str(ic_dir)
 
     with patch(
         "eda_bridge_runtime.provisioner.provision_ssh_host",

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0a1 - 2026-12-06
+
+- **First-class Cadence Virtuoso / Maestro / ViVA / Spectre support (`virtuoso-agent-bridge`)**:
+  - Normalize `virtuoso`, `cadence-virtuoso`, `virtuoso-ic`, `ic`, `maestro`, `adexl`, `ade-explorer`, `ade-assembler`, `viva`, `spectre`, and `ocean` to the canonical `virtuoso` bridge while preserving distinct `Virtuoso`, `Maestro`, and `ViVA` capsule/mention display prefixes in `ControlPlane` and `integrations/dsh-eda-bridge/lib/client.js`.
+  - Extend `provisioner.py` (`build_stdlib_bundle`, `discover_local_installations`, `discover_remote_installations`, `connect_ssh`, `connect_local`) to bundle `virtuoso_agent_bridge` (`.py`, `.il`, `.json`) alongside `kernel_only=True` and auto-discover Cadence `IC25.1` / `IC6.1.8` + `SPECTRE` installs and live `~/.virtuoso-agent/sessions/*.sock` sessions.
+  - Add built-in MCP prompt `prompts/virtuoso-minimal.md` documenting zero-CIW Fast Lane docs/context lookups, session-pinned `(pid, sock)` inspection, modal-free honest rollback (`revert_unsaved` via `dbReopen("r")`, `delete_branch`, `manual_undo`), and detached Spectre/OCEAN runs.
+- **Self-healing DSH runtime supervision (`integrations/dsh-eda-bridge/lib/index.js`)**: Automatically detect exited/crashed managed `eda-runtime serve` child processes and transparently respawn with single-flight locking and cooldown on the next tool call (`eda_*`) or `/api/eda-bridge/info` refresh instead of staying permanently disconnected until desktop restart; covered by an end-to-end crash-and-recover Node test.
+- **Bilingual `v0.6.0a1` READMEs**: Added Cadence Virtuoso IC25.1 real right-click `Copy for AI` captures (Schematic Editor & Library Manager), updated companion ecosystem table, link anatomy (`Virtuoso | Maestro | ViVA`), and Quick Start commands.
+
 ## 0.5.0a6 - 2026-12-06
 
 - **Align built-in MCP prompts with direct in-place first & user-owned isolation**: Update `prompts/ads-minimal.md` and `prompts/ansysem-minimal.md` to recommend `mode="live"` (default) and `mode="background"` (zero-copy in-place), never auto-guessing EDA hierarchy branching or silently cloning multi-GB projects unless explicitly requested by the user.

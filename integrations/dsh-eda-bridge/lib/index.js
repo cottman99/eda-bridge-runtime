@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const name = "eda-bridge";
 export const inject = ["tools"];
-export const DEFAULT_VERSION = "0.5.0a6";
+export const DEFAULT_VERSION = "0.6.0a1";
 
 export const VNEXT_TOOLS = Object.freeze({
   "eda.context": "eda_context",
@@ -167,13 +167,22 @@ function renderToolOutput(_args, value) {
 }
 
 export async function apply(ctx, config = {}) {
-  let managed = null, serverInfo = null;
+  let managed = null, serverInfo = null, respawnInFlight = null, lastRespawnFailAt = 0;
   const staticUrl = String(config.url || config.apiUrl || "").replace(/\/+$/, "");
+  const respawnCooldownMs = Number(config.respawnCooldownMs ?? 1500);
 
   const probeEndpoint = async () => {
     if (!staticUrl) return discoverLocalServer(config.serverStatePath, config.runtimeHome);
     const health = await probeHealth(staticUrl);
     return health ? normalizeServerInfo({ url: staticUrl, api_url: staticUrl, token: config.token || "", version: config.version || health.version }) : null;
+  };
+  const spawnManaged = async () => {
+    managed?.stop?.();
+    const next = await startManagedRuntime(config);
+    next.process?.once?.("exit", () => { if (managed?.process === next.process) { managed = null; serverInfo = null; } });
+    managed = next;
+    serverInfo = next.info;
+    return serverInfo;
   };
   const refreshServerInfo = async () => {
     const fresh = await probeEndpoint();
@@ -182,17 +191,26 @@ export async function apply(ctx, config = {}) {
       serverInfo = fresh;
       return changed;
     }
-    if (serverInfo && !(await probeHealth(serverInfo.url))) serverInfo = null;
-    return false;
+    if (serverInfo && (await probeHealth(serverInfo.url))) return false;
+    serverInfo = null;
+    if (staticUrl || config.autoStartRuntime === false || Date.now() - lastRespawnFailAt < respawnCooldownMs) return false;
+    if (!respawnInFlight) {
+      respawnInFlight = spawnManaged()
+        .then((info) => { ctx.logger?.info?.(`eda-bridge: recovered eda-runtime on ${info.url}`); return true; })
+        .catch((err) => { lastRespawnFailAt = Date.now(); ctx.logger?.warn?.(`eda-bridge: respawn failed: ${err?.message || err}`); return false; })
+        .finally(() => { respawnInFlight = null; });
+    }
+    return respawnInFlight;
   };
 
   serverInfo = await probeEndpoint();
   if (!serverInfo && !staticUrl && config.autoStartRuntime !== false) {
-    managed = await startManagedRuntime(config);
-    serverInfo = managed.info;
+    await spawnManaged();
     ctx.logger?.info?.(`eda-bridge: self-hosted eda-runtime listening on ${serverInfo.url}`);
   }
-  if (managed && typeof ctx.effect === "function") ctx.effect(() => () => managed.stop(), "eda-runtime-supervisor");
+  if (!staticUrl && config.autoStartRuntime !== false && typeof ctx.effect === "function") {
+    ctx.effect(() => () => { managed?.stop?.(); managed = null; }, "eda-runtime-supervisor");
+  }
 
   if (typeof ctx.inject === "function") {
     ctx.inject(["webServer"], (inner) => {
