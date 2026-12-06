@@ -128,8 +128,8 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 | :--- | :--- | :--- |
 | **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a1`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a1`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · 18+10 Schematic/Symbol popups, Layout L/XL/EXL Menu Builder, Maestro History/Results hooks, 0o600 UDS IPC, Spectre/OCEAN |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.5.0a6`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.5.0a6`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a1`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a1`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 
@@ -168,10 +168,10 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 
 ```console
 # 1. Install the vendor bridge(s) with --include-deps so eda-runtime is on PATH
-pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
-# and/or:
-pipx install --include-deps "ads-agent-bridge"
-pipx install --include-deps "ansysem-agent-bridge"
+pipx install --include-deps "ads-agent-bridge==0.6.0a1"
+pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
+# Cadence Virtuoso (Linux host; install v0.6.0a1 wheel from GitHub Releases until PyPI Trusted Publishing is enabled):
+pipx install --include-deps "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
 virtuoso-agent setup --with-libmgr   # and/or: ads-agent setup / ansysem-agent setup
@@ -183,13 +183,13 @@ Expected green check from `eda-runtime doctor --probe`:
 
 ```text
 [OK] virtuoso-local local · virtuoso_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
-[OK] ads-local      local · ads_agent_bridge · eda-bridge.protocol/v2 (13 ops)
-[OK] hfss-local     local · ansysem_agent_bridge · eda-bridge.protocol/v2 (13 ops)
+[OK] ads-local      local · ads_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
+[OK] hfss-local     local · ansysem_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
 ```
 
 ### Option B — Windows / macOS / Linux Controller + Remote Linux EDA Server (SSH)
 
-1. **On the remote Linux EDA server**: install the bridge (`pipx install "virtuoso-agent-bridge==0.6.0a1"`, `ads-agent-bridge`, and/or `ansysem-agent-bridge`) and run `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`.
+1. **On the remote Linux EDA server**: install the bridge (`pipx install "ads-agent-bridge==0.6.0a1"`, `pipx install "ansysem-agent-bridge==0.6.0a1"`, and/or the `virtuoso-agent-bridge` [GitHub Release `v0.6.0a1` wheel](https://github.com/cottman99/virtuoso-agent-bridge/releases/tag/v0.6.0a1)) and run `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`.
 2. **On your laptop (Windows, macOS, or Linux)**: install `eda-bridge-runtime==0.6.0a1` and provision the self-contained Worker Kernel over passwordless SSH in one command:
 
 ```console
