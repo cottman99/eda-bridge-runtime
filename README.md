@@ -20,9 +20,9 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="Mixing local Keysight ADS and remote SSH Ansys HFSS as native inline chips in one AI prompt" width="820">
 </p>
 
-**EDA Bridge Runtime (`v0.5.0a6`)** is an open-source **Model Context Protocol (MCP) server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting AI coding agents (**Codex Desktop App & VS Code**, **DeepSeek Harness**, **Claude Desktop**, **Claude Code**, **Gemini CLI**, **OpenCode**, **VS Code Chat**, **ZCode**, **WorkBuddy**, **Antigravity**, **Cursor**) on **Windows, macOS, or Linux** controllers to **Keysight ADS** (DE schematic/layout, DDS, Momentum EM) and **Ansys Electronics Desktop (AEDT)** (3D HFSS, HFSS 3D Layout, PyAEDT, PyEDB) on **Windows and Linux** EDA hosts.
+**EDA Bridge Runtime (`v0.5.0a6`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS** and **Ansys Electronics Desktop (AEDT)** on **Windows and Linux** EDA hosts.
 
-No in-EDA popovers. No staging queues. Just **one `Copy for AI` click** (or typing **`@`** directly in chat to pick live sessions & recent captures)—copying a native capsule-ready Markdown link backed by canonical `eda://c/<id>` and `eda://live/<connection>` **MCP Resources**, while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
+No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typing **`@`** directly in chat to pick live sessions and recent captures—while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
 
 ---
 
@@ -30,27 +30,31 @@ No in-EDA popovers. No staging queues. Just **one `Copy for AI` click** (or typi
 
 ```mermaid
 flowchart LR
-    A["1. Select in ADS or HFSS\nRight-click: Copy for AI (<=50 ms)"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste or @ in Any AI Client\nNative chips / @ pickers across 7 clients"]
+    A["1. Select in ADS or HFSS\nRight-click: Copy for AI (<=50 ms)"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste or @ in Any AI Client\nNative cards / chips / @ pickers across 11 clients"]
     B -->|"5 MCP Tools + openai/mentions\nMCP Resources (eda://c/{id}, eda://live/{conn})"| C["3. Protocol v2 Dual-Lane Runtime\nFast Lane (docs/ctx/jobs) + Exec Lane"]
     C --> D["Read-Only Inspect\nDirect Live Edit (Undo/Branch)\nZero-Copy Background or Opt-In Copy-Solve"]
 ```
 
 | Step | What You Do | What Happens Under the Hood |
 | :--- | :--- | :--- |
-| **1. Capture** | Select objects or a tree branch in ADS or AEDT and click **`Copy for AI`** | Mints a 6-char ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` alongside a safe fallback-preserving companion HTML span (`EDA_COPY_LINK_FORMAT=mcp-resource\|eda\|at`, opt-out via `EDA_COPY_HTML=0`), and triggers `notifications/resources/list_changed` |
-| **2. Compose** | Paste links anywhere—or type **`@`** to pick live sessions (`eda://live/…`) & recent captures | **Codex App & Codex VS Code**: both two-step **`@` → `EDA Bridge Runtime`** AND **`Ctrl+V` paste** (via companion `CF_HTML` / `/ui` `COPY`) insert native clickable `resourceMention` cards (zero plugin); **DeepSeek Harness**: one-step **`@`** AND **`Ctrl+V` paste** both turn into blue inline chips; **Claude Desktop / Claude Code / Gemini CLI / OpenCode / VS Code** discover live **MCP Resources** |
+| **1. Capture** | Select objects or a tree branch in ADS or AEDT and click **`Copy for AI`** | Mints a 6-char ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` with a fallback-preserving companion HTML span, and pushes `notifications/resources/list_changed` |
+| **2. Compose** | Paste links anywhere—or type **`@`** to pick live sessions (`eda://live/…`) & recent captures | **Codex App & VS Code**: both **`@` → `EDA Bridge Runtime`** AND **`Ctrl+V` paste** insert clickable `resourceMention` cards (zero plugin); **DeepSeek Harness**: one-step **`@`** AND **`Ctrl+V` paste** collapse into blue inline chips; **Claude / Gemini / OpenCode / VS Code Chat** discover live **MCP Resources** |
 | **3. Execute** | Ask the agent to check docs, inspect parameters, tweak live, or run EM/circuit sweeps | Read-only `eda.inspect`, default direct `eda.run(mode="live")` (single `Ctrl+Z` / `Undo`, never auto-saves), zero-copy `mode="background"` in-place solve, or opt-in bounded `mode="copy_solve"` |
 
 ---
 
-## Visual Showcase & How to Read Cards, Links & `/ui` (`v0.5.0a6`)
+## Visual Showcase & How to Read Cards, Links & `/ui`
 
-### 1. Codex Desktop App vs DeepSeek Harness (`DSH`) — `@` & Link Paste
+### 1. Native Paste Cards & `@` Pickers — Codex Desktop vs DeepSeek Harness (`DSH`)
+
+<p align="center">
+  <img src="docs/assets/readme/v05-codex-paste-cards.png" alt="Codex Desktop composer turning pasted Copy for AI links into native clickable resourceMention cards with zero client plugin" width="820">
+</p>
 
 | Codex Desktop App — Two-Step `@` Picker | DeepSeek Harness (`DSH`) — One-Step `@` Picker |
 | :---: | :---: |
 | ![Codex Desktop App two-step @ picker showing red EDA Bridge Runtime scope chip with recent captures and live sessions](docs/assets/readme/v05-codex-at-picker.png) | ![DeepSeek Harness @ picker listing top EDA section with recent captures, live sessions, and green EDA button](docs/assets/readme/v05-dsh-at-picker.png) |
-| *Type `@` → select `EDA Bridge Runtime` → the red scope chip appears and lists recent captures above `Live` sessions.* | *Type `@` directly → the `EDA` group appears at the top (captures + `Live` sessions), with the green `● EDA` console button below.* |
+| *Type `@` → select `EDA Bridge Runtime` → the red scope chip lists recent captures above `Live` sessions.* | *Type `@` directly → the `EDA` group appears at the top (captures + `Live` sessions), with the green `● EDA` console button below.* |
 
 #### When Does Codex Show a Clickable Card? (At a Glance)
 
@@ -59,12 +63,12 @@ flowchart LR
 | **Local** ADS / HFSS `Copy for AI` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
 | **`/ui` web console** `COPY` / `COPY LIVE` → `Ctrl+V` *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
 | **Remote SSH host** + local `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
-| **Type `@` → `EDA Bridge Runtime` → pick the top item** *(works on Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
-| **Remote desktop (`mstsc` / RDP / VNC)** plain copy → `Ctrl+V` | ⚠️ **Plain Markdown link** *(remote desktop forwards plain text only and strips hidden HTML format)* | ✅ **Yes** (`eda.context` resolves it identically) |
+| **Type `@` → `EDA Bridge Runtime` → pick the top item** *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
+| **Remote desktop (`mstsc` / RDP / VNC)** plain copy → `Ctrl+V` | ⚠️ **Plain Markdown link** *(RDP/VNC forwards plain text only and strips hidden HTML format)* | ✅ **Yes** (`eda.context` resolves it identically) |
 
 > **2-line daily rule (Windows, macOS & Linux controllers):**
-> - **In DeepSeek Harness (`DSH`)**: `Ctrl+V` or `@` works identically everywhere—local or over remote desktop (`mstsc`/VNC)—and always renders blue inline chips (`v05-dsh-inline-chips.png` above).
-> - **In Codex Desktop / Codex VS Code**: `Ctrl+V` from local ADS/HFSS or `/ui` turns straight into a clickable card; when copying through remote desktop (`mstsc`/VNC), plain `Ctrl+V` still works cleanly, or type **`@` → `EDA Bridge Runtime`** (the newest capture is always on top) to insert a card—zero background clipboard hooks required.
+> - **In DeepSeek Harness (`DSH`)**: `Ctrl+V` or `@` works identically everywhere—local or over remote desktop (`mstsc`/VNC)—and always renders blue inline chips.
+> - **In Codex Desktop / Codex VS Code**: `Ctrl+V` from local ADS/HFSS or `/ui` turns straight into a clickable card; over remote desktop (`mstsc`/VNC), plain `Ctrl+V` still works cleanly, or type **`@` → `EDA Bridge Runtime`** (newest capture is always on top) to insert a card—zero background clipboard hooks required.
 
 ### 2. How to Read & Decode Context Links, Cards & `@` Entries
 
@@ -95,20 +99,20 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 
 | Console Panel / Control | What It Shows | Action Buttons & When to Use Them |
 | :--- | :--- | :--- |
-| **Header & Status Banner** (`ONLINE: hfss-lab-gpu`) | Loopback runtime status & last probe/action result | **`REFRESH`** forces an immediate re-probe of all local/SSH connections, active jobs, and recent copies |
+| **Header & Status Banner** (`ONLINE: ads-local, hfss-lab-gpu`) | Loopback runtime status & last probe/action result | **`REFRESH`** forces an immediate re-probe of all local/SSH connections, active jobs, and recent copies |
 | **`CONNECTIONS`** (`LOCAL` / `SSH`) | Registered local EDA installs and SSH remote hosts (`host`, `DISPLAY`, version, install path) | **`+ ADD LOCAL`** / **`+ ADD SSH`** (`user@host` + optional `DISPLAY :4`); **`COPY LIVE`** copies an `eda://live/<conn>` link; **`TEST`** probes live EDA windows; **`REMOVE`** unregisters the connection |
-| **`ACTIVE JOBS & PATCHES`** | Live SSE progress bars (`RUNNING 64%`, solver stage like `Adaptive Pass 4 (DeltaS = 0.018)`, `patch_id`) and completed live patches (`COMPLETED 100%`, `db_uu.Transaction · revert_unsaved ready`) | **`CANCEL`** cleanly terminates a running solve and reaps its solver PID tree; **`ROLLBACK`** reverts a completed live edit by `patch_id` |
+| **`ACTIVE JOBS & PATCHES`** | Live SSE progress bars (`RUNNING 64%`, `Adaptive Pass 4 (DeltaS = 0.018)`) and completed live patches (`COMPLETED 100%`, `db_uu.Transaction · revert_unsaved ready`) | **`CANCEL`** cleanly terminates a running solve and reaps its solver PID tree; **`ROLLBACK`** reverts a completed live edit by `patch_id` |
 | **`RECENT COPIES`** | Newest `Copy for AI` snapshots (`eda://c/<id>`) aggregated across local and SSH hosts | **`COPY`** puts that capture's link on your local clipboard—especially handy for remote Linux SSH captures when `--mirror-remote-clipboard` is off |
 
 ### 4. Real Native EDA Outputs (Unmodified Application Captures)
 
-| Editable ADS Schematic (`DE`) | Editable ADS Data Display (`DDS`) |
+| Keysight ADS 2026 — 5.8 GHz Chebyshev BPF Schematic (`DE`) | Keysight ADS 2026 — Editable Data Display (`DDS`: S21/S11 + Smith) |
 | :---: | :---: |
-| ![Native ADS schematic from public acceptance](docs/assets/readme/ads-native-schematic.png) | ![Native ADS Data Display from public acceptance](docs/assets/readme/ads-native-dds.png) |
+| ![Native Keysight ADS 2026 schematic of a 5.8 GHz 3rd-order Chebyshev bandpass filter](docs/assets/readme/ads-native-schematic.png) | ![Native Keysight ADS 2026 Data Display window showing S21/S11 markers at 5.8 GHz and Smith chart](docs/assets/readme/ads-native-dds.png) |
 
-| Editable HFSS S-Parameter Report | Inspectable AEDT Stackup & Ports Window |
+| Ansys AEDT 2026 R1 — 28 GHz 3D HFSS Patch Antenna | Ansys AEDT 2026 R1 — Native S11 Return-Loss Report (`-19.3 dB`) |
 | :---: | :---: |
-| ![Native AEDT S-parameter Report from public acceptance](docs/assets/readme/ansys-native-s-parameters.png) | ![Native AEDT model window with project tree, layout and stackup](docs/assets/readme/ansys-native-layout-stackup.png) |
+| ![Native Ansys 2026 R1 3D HFSS isometric view of a 28 GHz inset-fed patch antenna on Rogers RT/duroid 5880](docs/assets/readme/ansys-native-3d-hfss.png) | ![Native Ansys 2026 R1 HFSS return loss plot showing -19.3 dB resonance near 28.9 GHz](docs/assets/readme/ansys-native-s-parameters.png) |
 
 ---
 
@@ -140,11 +144,20 @@ Each harness below was audited directly against its installed client bundle/bina
 | **ZCode (`3.17+`) & WorkBuddy (`5.9+`)** | Standard 5 MCP tools (`mcp.servers` / `.mcp.json`) + MCP Apps host | — | Plain text (ZCode reads `text/plain` only); resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
 | **Codex CLI (`0.173+`), Antigravity, Cursor** | Standard 5 MCP tools + `read_mcp_resource` | — | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
 
-> **Copy format & companion HTML (`EDA_COPY_LINK_FORMAT`, `EDA_COPY_HTML`):** Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`) with a fallback-preserving companion HTML span (`<span resource-mention-resource-uri="eda://…" …>[Label](mcp-resource://…)</span>`) so **`Ctrl+V` natively turns into cards in both Codex App / VS Code AND DeepSeek Harness** while non-Codex rich-text editors (Claude Desktop, Notion, Feishu, Word) harmlessly strip unknown attributes and preserve the exact link text with zero ID loss. Set `EDA_COPY_HTML=0` for plain-text-only clipboard writes, `EDA_COPY_LINK_FORMAT=eda` for shortest `[Label](eda://c/<id>)` links, or `EDA_COPY_LINK_FORMAT=at` for `@eda-bridge-runtime:eda://c/<id>` client-side auto-read paste in **Claude Code CLI / Gemini CLI** (`EDA_MCP_SERVER_NAME` overrides the server name).
+<details>
+<summary><strong>Advanced: Clipboard Link Formats &amp; Companion HTML (<code>EDA_COPY_LINK_FORMAT</code>, <code>EDA_COPY_HTML</code>)</strong></summary>
+
+Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`) paired with a fallback-preserving companion HTML span (`<span resource-mention-resource-uri="eda://…" …>[Label](mcp-resource://…)</span>`) so **`Ctrl+V` natively turns into cards in both Codex App / VS Code AND DeepSeek Harness** while non-Codex rich-text editors (Claude Desktop, Notion, Feishu, Word) harmlessly strip unknown attributes and preserve the exact link text with zero ID loss.
+
+- Set `EDA_COPY_HTML=0` for plain-text-only clipboard writes.
+- Set `EDA_COPY_LINK_FORMAT=eda` for shortest `[Label](eda://c/<id>)` links.
+- Set `EDA_COPY_LINK_FORMAT=at` for `@eda-bridge-runtime:eda://c/<id>` client-side auto-read paste in **Claude Code CLI / Gemini CLI** (`EDA_MCP_SERVER_NAME` overrides the server name).
+
+</details>
 
 ---
 
-## 3-Minute Quick Start (`v0.5.0a6`)
+## 3-Minute Quick Start
 
 ### Option A — Local Workstation (AI Client + ADS / AEDT on the Same PC)
 
@@ -158,6 +171,13 @@ pipx install --include-deps "ansysem-agent-bridge==0.5.0a6"
 ads-agent setup          # and/or: ansysem-agent setup
 eda-runtime connect --local
 eda-runtime doctor --probe
+```
+
+Expected green check from `eda-runtime doctor --probe`:
+
+```text
+[OK] ads-local     local · ads_agent_bridge 0.5.0a6 · eda-bridge.protocol/v2 (13 ops)
+[OK] hfss-local    local · ansysem_agent_bridge 0.5.0a6 · eda-bridge.protocol/v2 (13 ops)
 ```
 
 ### Option B — Windows / macOS / Linux Controller + Remote Linux EDA Server (SSH)
@@ -205,11 +225,11 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 | **Tool** | `eda.job` | Durable lifecycle control: `status`, `wait`, `cancel` (reaps isolated solver PID tree), and `rollback` (by `patch_id`). |
 | **Resources** | `eda://c/{id}`, `eda://live/{connection}`, `eda://recent`, `eda://connections` | Standard MCP `resources/list`, `resources/templates/list`, `resources/read`, plus live `notifications/resources/list_changed` push on new local captures. |
 
-### Architecture Highlights (`v0.5.0a6`)
+### Architecture Highlights
 
 - **Protocol v2 Dual-Lane Transport (`eda-bridge.protocol/v2`)**: Separates a non-blocking **Fast Lane** (`bridge.info`, `context.list`, `context.get`, `docs.*`, `job.status`, `job.cancel`) from the **Exec Lane** (`eda.inspect`, `eda.live_patch`, `eda.copy_solve`, `eda.rollback`) across 13 canonical operations with flat `eda-runtime.response/v2` envelopes.
-- **Zero-Dependency Worker Kernel**: Remote SSH provisioning ships only the 25-module pure-stdlib `eda_bridge_runtime.kernel` subset—no UI, MCP, or client bloat on remote EDA hosts.
-- **50% Smaller Surface**: `v0.5.0a1` removed all legacy popovers, staging queues, `S1..S50` handles, dual MCP servers, and fragile DOM hacks, cutting ~46k lines of legacy baggage across the three repositories while adding MCP Resources and standalone 3D HFSS parity.
+- **Zero-Dependency Worker Kernel**: Remote SSH provisioning ships only the 25-module pure-stdlib `eda_bridge_runtime.kernel` subset—zero UI, MCP, or client bloat on remote EDA hosts.
+- **Zero-Popup, Single-Action Ergonomics**: Every supported EDA exposes one instant `Copy for AI` action (`<= 50 ms`, zero popovers or staging queues), backed by standard MCP Resources and explicit user-controlled isolation.
 
 ---
 
