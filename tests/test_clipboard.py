@@ -95,3 +95,27 @@ def test_console_ui_includes_dual_clipboard_helper(monkeypatch) -> None:
     monkeypatch.setenv("EDA_COPY_HTML", "0")
     html_off = render_console_ui(api_url="http://127.0.0.1:18100", token="tok")
     assert '"copy_html": false' in html_off
+
+
+def test_write_local_clipboard_supports_macos_x11_and_wayland(monkeypatch) -> None:
+    calls: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd: list[str], value: str) -> bool:
+        calls.append((cmd, value))
+        return True
+
+    monkeypatch.setattr(clipboard.os, "name", "posix")
+    monkeypatch.setattr(clipboard, "_run_clipboard_cmd", fake_run)
+
+    monkeypatch.setattr(clipboard.sys, "platform", "darwin")
+    assert clipboard.write_local_clipboard("hello") is True
+    assert calls[-1] == (["pbcopy"], "hello")
+
+    monkeypatch.setattr(clipboard.sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert clipboard.write_local_clipboard("hello-wl") is True
+    assert calls[-1] == (["wl-copy"], "hello-wl")
+
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert clipboard.write_local_clipboard("hello-x11") is True
+    assert calls[-1] == (["xclip", "-selection", "clipboard"], "hello-x11")

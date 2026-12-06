@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0a5 - 2026-12-06
+
+- **Linux Wayland controller support (`clipboard.py`)**: Add `wl-copy` support alongside `xclip`/`xsel` (preferring `wl-copy` when `WAYLAND_DISPLAY` is set) so Windows, macOS (`pbcopy`), Linux X11, and Linux Wayland controllers all work cleanly out of the box.
+- **Clearer Codex / DSH / Remote Desktop & Cross-OS documentation**: Add a concise 5-scenario Codex card table (explicitly explaining local copy, `/ui` `COPY`, `--mirror-remote-clipboard`, `@` picker, and why RDP/`mstsc`/VNC plain-text forwarding degrades cleanly to plain text while staying fully resolvable) plus a 2-line daily workflow guide and Windows/macOS/Linux controller notes across all bilingual READMEs.
+
 ## 0.5.0a4 - 2026-12-06
 
 - **Dual-format fallback-preserving clipboard (`CF_HTML` / `ClipboardItem` + `text/plain`)**: Write a companion `<span resource-mention-resource-uri="eda://..." resource-mention-server="..." resource-mention-title="...">[Label](mcp-resource://…)</span>` HTML representation alongside UTF-8 `text/plain` from Windows `write_local_clipboard()` (including `--mirror-remote-clipboard`) and the `/ui` console's `COPY` & `COPY LIVE` buttons (`opt-out` via `EDA_COPY_HTML=0`).

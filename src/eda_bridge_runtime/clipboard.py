@@ -113,10 +113,13 @@ def write_local_clipboard(text: str, *, html: str | None = None) -> bool:
         return _write_windows_clipboard(value, html=companion_html)
     if sys.platform == "darwin":
         return _run_clipboard_cmd(["pbcopy"], value)
-    for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
-        if _run_clipboard_cmd(cmd, value):
-            return True
-    return False
+    cmds: list[list[str]] = []
+    if os.environ.get("WAYLAND_DISPLAY"):
+        cmds.append(["wl-copy"])
+    cmds.extend([["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]])
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        cmds.append(["wl-copy"])
+    return any(_run_clipboard_cmd(cmd, value) for cmd in cmds)
 
 
 def _run_clipboard_cmd(cmd: list[str], value: str) -> bool:
