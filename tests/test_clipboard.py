@@ -1,0 +1,97 @@
+"""Unit tests for dual-format clipboard (text/plain + Codex-mention CF_HTML) and /ui copy."""
+
+from __future__ import annotations
+
+from eda_bridge_runtime import clipboard
+from eda_bridge_runtime.web_ui import render_console_ui
+
+
+def test_build_codex_mention_html_handles_mcp_resource_eda_live_and_escaping(monkeypatch) -> None:
+    monkeypatch.delenv("EDA_MCP_SERVER_NAME", raising=False)
+    mcp_link = (
+        "[HFSS 3D@eda-server · SSLO_Seed · poly__13]"
+        "(mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fd05d2c)"
+    )
+    html = clipboard.build_codex_mention_html(mcp_link)
+    assert html is not None
+    assert 'resource-mention-resource-uri="eda://c/d05d2c"' in html
+    assert 'resource-mention-server="eda-bridge-runtime"' in html
+    assert 'resource-mention-title="HFSS 3D@eda-server · SSLO_Seed · poly__13"' in html
+    assert f">{mcp_link}</span>" in html
+
+    live_link = (
+        "[ADS@lab · Live (ads-display4)]"
+        "(mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Fads-display4)"
+    )
+    live_html = clipboard.build_codex_mention_html(live_link)
+    assert live_html is not None
+    assert 'resource-mention-resource-uri="eda://live/ads-display4"' in live_html
+
+    short_link = '[ADS · A<B>&"C" · R1](eda://c/abcdef)'
+    short_html = clipboard.build_codex_mention_html(short_link)
+    assert short_html is not None
+    assert 'resource-mention-title="ADS · A&lt;B&gt;&amp;&quot;C&quot; · R1"' in short_html
+    assert 'resource-mention-resource-uri="eda://c/abcdef"' in short_html
+    assert '[ADS · A&lt;B&gt;&amp;"C" · R1](eda://c/abcdef)</span>' in short_html
+
+    # @server:uri format and arbitrary plain text must remain plain text only.
+    assert clipboard.build_codex_mention_html("@eda-bridge-runtime:eda://c/d05d2c") is None
+    assert clipboard.build_codex_mention_html("plain text") is None
+
+
+def test_build_windows_cf_html_utf8_byte_offsets() -> None:
+    link = "[ADS · 功放匹配 · R1,C2](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c)"
+    frag = clipboard.build_codex_mention_html(link)
+    assert frag is not None
+    raw = clipboard.build_windows_cf_html(frag)
+    assert raw.endswith(b"\x00")
+    payload = raw[:-1]
+    meta: dict[str, int] = {}
+    for line in payload.split(b"\r\n"):
+        if line.startswith((b"Start", b"End")):
+            key, val = line.decode("ascii").split(":", 1)
+            meta[key] = int(val)
+    assert payload[meta["StartFragment"] : meta["EndFragment"]].decode("utf-8") == frag
+    html_doc = payload[meta["StartHTML"] : meta["EndHTML"]].decode("utf-8")
+    assert html_doc.startswith("<html><body><!--StartFragment-->")
+    assert html_doc.endswith("<!--EndFragment--></body></html>")
+    assert frag in html_doc
+
+
+def test_write_local_clipboard_honors_eda_copy_html_opt_out(monkeypatch) -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    def fake_win_write(value: str, *, html: str | None = None) -> bool:
+        seen.append((value, html))
+        return True
+
+    monkeypatch.setattr(clipboard.os, "name", "nt")
+    monkeypatch.setattr(clipboard, "_write_windows_clipboard", fake_win_write)
+
+    link = "[ADS · LNA · R1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F7f3a9c)"
+    monkeypatch.delenv("EDA_COPY_HTML", raising=False)
+    assert clipboard.write_local_clipboard(link) is True
+    assert seen[-1][0] == link
+    assert (
+        seen[-1][1] is not None and 'resource-mention-resource-uri="eda://c/7f3a9c"' in seen[-1][1]
+    )
+
+    monkeypatch.setenv("EDA_COPY_HTML", "0")
+    assert clipboard.write_local_clipboard(link) is True
+    assert seen[-1] == (link, None)
+
+
+def test_console_ui_includes_dual_clipboard_helper(monkeypatch) -> None:
+    monkeypatch.delenv("EDA_COPY_HTML", raising=False)
+    html = render_console_ui(api_url="http://127.0.0.1:18100", token="tok")
+    assert "buildMentionHtml" in html
+    assert "copyEdaLink" in html
+    assert "resource-mention-resource-uri" in html
+    assert "ClipboardItem" in html
+    assert '"copy_html": true' in html
+    assert r"/^\[([^\]\n]+)\]\(mcp-resource:\/\/" in html
+    assert r"/^\[([^\]\n]+)\]\((eda:\/\/(?:c\/[a-z0-9]{6,16}|live\/[A-Za-z0-9._-]+))\)$/" in html
+
+    monkeypatch.setenv("EDA_COPY_HTML", "0")
+    html_off = render_console_ui(api_url="http://127.0.0.1:18100", token="tok")
+    assert '"copy_html": false' in html_off
