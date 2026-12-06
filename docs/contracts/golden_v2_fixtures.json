@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.5.0a5",
+  "contract_version": "0.5.0a6",
   "handshake": {
     "request": {
       "protocol": "eda-runtime.handshake/v2",
@@ -9,7 +9,7 @@
       "protocol": "eda-runtime.handshake/v2",
       "version": 2,
       "bridge": "ads",
-      "bridge_version": "0.5.0a5",
+      "bridge_version": "0.5.0a6",
       "fast_ops": [
         "bridge.info",
         "context.list",

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0a6 - 2026-12-06
+
+- **Align built-in MCP prompts with direct in-place first & user-owned isolation**: Update `prompts/ads-minimal.md` and `prompts/ansysem-minimal.md` to recommend `mode="live"` (default) and `mode="background"` (zero-copy in-place), never auto-guessing EDA hierarchy branching or silently cloning multi-GB projects unless explicitly requested by the user.
+- **Honest execution & disk-save contract in bilingual READMEs**: Clarify hero taglines and FAQ #2 (pure live edits never auto-save; native ADS/HFSS solvers save/update files and results on disk per vendor behavior; whether and how to branch/backup stays cleanly in the user's hands) and align DSH plugin fallback `DEFAULT_VERSION` to `0.5.0a6`.
+- **Single-source-of-truth docs & decoupled bridge releases**: `eda-bridge-runtime` READMEs own the canonical 5-scenario Codex table and client matrix; companion bridges (`ads-agent-bridge` and `ansysem-agent-bridge`) now depend on Protocol v2 baseline `eda-bridge-runtime>=0.5.0a5,<0.6` so future runtime updates no longer force three-repo lockstep releases.
+
 ## 0.5.0a5 - 2026-12-06
 
 - **Linux Wayland controller support (`clipboard.py`)**: Add `wl-copy` support alongside `xclip`/`xsel` (preferring `wl-copy` when `WAYLAND_DISPLAY` is set) so Windows, macOS (`pbcopy`), Linux X11, and Linux Wayland controllers all work cleanly out of the box.
