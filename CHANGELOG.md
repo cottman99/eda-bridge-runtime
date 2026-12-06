@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0a4 - 2026-12-06
+
+- **Dual-format fallback-preserving clipboard (`CF_HTML` / `ClipboardItem` + `text/plain`)**: Write a companion `<span resource-mention-resource-uri="eda://..." resource-mention-server="..." resource-mention-title="...">[Label](mcp-resource://…)</span>` HTML representation alongside UTF-8 `text/plain` from Windows `write_local_clipboard()` (including `--mirror-remote-clipboard`) and the `/ui` console's `COPY` & `COPY LIVE` buttons (`opt-out` via `EDA_COPY_HTML=0`).
+  - **Codex Desktop App & Codex VS Code**: `Ctrl+V` pasting now collapses directly into native clickable `resourceMention` cards without `remark-stringify` `\(` escaping.
+  - **Zero side effects on other clients**: DeepSeek Harness (`DSH`), ZCode, and terminals read `text/plain` only; rich-text editors (Claude Desktop, Notion, Feishu, Word) strip unknown `<span>` attributes and retain the full `[Label](mcp-resource://…)` fallback text with zero ID loss.
+- **Documentation**: Update the verified harness matrix across Codex, DSH, Claude Desktop, ZCode, WorkBuddy, Claude Code, Gemini CLI, OpenCode, and VS Code.
+
 ## 0.5.0a3 - 2026-12-06
 
 - **Fix read-only empty-admission bug (`runtime.py` + `execution_scope.py`)**: Stop emitting truthy `{"store": ..., "leases": []}` tickets into `execution_scope` on non-mutating requests, fixing live ADS `bridge.info` session reachability probing and `eda.inspect` execution.

@@ -5,10 +5,21 @@ from __future__ import annotations
 
 import json
 
+from .clipboard import copy_html_enabled
+from .context_store import default_mcp_server_name
+
 
 def render_console_ui(*, api_url: str, token: str) -> str:
     """Return a clean, zero-dependency HTML console strictly for Connections, Jobs, and Copies."""
-    boot = json.dumps({"api_url": api_url.rstrip("/"), "token": token}, ensure_ascii=False)
+    boot = json.dumps(
+        {
+            "api_url": api_url.rstrip("/"),
+            "token": token,
+            "copy_html": copy_html_enabled(),
+            "server_name": default_mcp_server_name(),
+        },
+        ensure_ascii=False,
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -82,6 +93,35 @@ def render_console_ui(*, api_url: str, token: str) -> str:
   const state = {{ connections: [], jobs: [], contexts: [] }};
 
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
+  const buildMentionHtml = (link) => {{
+    if (!BOOT.copy_html) return null;
+    const raw = String(link || "").trim();
+    let title = "", server = BOOT.server_name || "eda-bridge-runtime", uri = "";
+    const mcp = /^\\[([^\\]\\n]+)\\]\\(mcp-resource:\\/\\/([^/\\s)]+)\\/([^\\s)?]+)(?:\\?[^\\s)]*)?\\)$/.exec(raw);
+    if (mcp) {{
+      title = mcp[1].trim();
+      try {{ server = decodeURIComponent(mcp[2]).trim() || server; uri = decodeURIComponent(mcp[3]).trim(); }} catch {{ return null; }}
+    }} else {{
+      const eda = /^\\[([^\\]\\n]+)\\]\\((eda:\\/\\/(?:c\\/[a-z0-9]{{6,16}}|live\\/[A-Za-z0-9._-]+))\\)$/.exec(raw);
+      if (!eda) return null;
+      title = eda[1].trim(); uri = eda[2].trim();
+    }}
+    if (!title || !uri.startsWith("eda://")) return null;
+    return `<span resource-mention-resource-uri="${{esc(uri)}}" resource-mention-server="${{esc(server)}}" resource-mention-title="${{esc(title)}}">${{esc(raw)}}</span>`;
+  }};
+  const copyEdaLink = async (link) => {{
+    const html = buildMentionHtml(link);
+    if (html && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {{
+      try {{
+        await navigator.clipboard.write([new ClipboardItem({{
+          "text/plain": new Blob([link], {{ type: "text/plain" }}),
+          "text/html": new Blob([html], {{ type: "text/html" }}),
+        }})]);
+        return;
+      }} catch {{}}
+    }}
+    await navigator.clipboard.writeText(link);
+  }};
   const note = (text) => {{
     const el = document.getElementById("banner");
     el.textContent = text || "";
@@ -136,7 +176,7 @@ def render_console_ui(*, api_url: str, token: str) -> str:
 
     cEl.querySelectorAll("[data-copy]").forEach((b) => {{
       b.onclick = async () => {{
-        await navigator.clipboard.writeText(b.dataset.copy);
+        await copyEdaLink(b.dataset.copy);
         b.textContent = "COPIED";
         setTimeout(() => {{ b.textContent = "COPY LIVE"; }}, 900);
       }};
@@ -210,7 +250,7 @@ def render_console_ui(*, api_url: str, token: str) -> str:
 
     xEl.querySelectorAll("[data-copy]").forEach((b) => {{
       b.onclick = async () => {{
-        await navigator.clipboard.writeText(b.dataset.copy);
+        await copyEdaLink(b.dataset.copy);
         b.textContent = "COPIED";
         setTimeout(() => {{ b.textContent = "COPY"; }}, 900);
       }};

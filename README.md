@@ -20,7 +20,7 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="Mixing local Keysight ADS and remote SSH Ansys HFSS as native inline chips in one AI prompt" width="820">
 </p>
 
-**EDA Bridge Runtime (`v0.5.0a3`)** is an open-source **Model Context Protocol (MCP) server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting AI coding agents (**Codex Desktop App & VS Code**, **Claude Code**, **Gemini CLI**, **OpenCode**, **DeepSeek Harness**, **VS Code Chat**, **Antigravity**, **Cursor**) to **Keysight ADS** (DE schematic/layout, DDS, Momentum EM) and **Ansys Electronics Desktop (AEDT)** (3D HFSS, HFSS 3D Layout, PyAEDT, PyEDB) on **Windows and Linux**.
+**EDA Bridge Runtime (`v0.5.0a4`)** is an open-source **Model Context Protocol (MCP) server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting AI coding agents (**Codex Desktop App & VS Code**, **DeepSeek Harness**, **Claude Desktop**, **Claude Code**, **Gemini CLI**, **OpenCode**, **VS Code Chat**, **ZCode**, **WorkBuddy**, **Antigravity**, **Cursor**) to **Keysight ADS** (DE schematic/layout, DDS, Momentum EM) and **Ansys Electronics Desktop (AEDT)** (3D HFSS, HFSS 3D Layout, PyAEDT, PyEDB) on **Windows and Linux**.
 
 No in-EDA popovers. No staging queues. Just **one `Copy for AI` click** (or typing **`@`** directly in chat to pick live sessions & recent captures)—copying a native capsule-ready Markdown link backed by canonical `eda://c/<id>` and `eda://live/<connection>` **MCP Resources**, while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
 
@@ -37,13 +37,13 @@ flowchart LR
 
 | Step | What You Do | What Happens Under the Hood |
 | :--- | :--- | :--- |
-| **1. Capture** | Select objects or a tree branch in ADS or AEDT and click **`Copy for AI`** | Mints a 6-char ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` (configurable via `EDA_COPY_LINK_FORMAT=mcp-resource\|eda\|at`), and triggers `notifications/resources/list_changed` |
-| **2. Compose** | Paste links anywhere—or type **`@`** to pick live sessions (`eda://live/…`) & recent captures | **Codex App / VS Code**: two-step **`@` → `EDA Bridge Runtime`** inserts clickable `resourceMention` cards (zero plugin), while plain `Ctrl+V` paste resolves cleanly via `eda.context`; **DeepSeek Harness**: one-step **`@`** AND **`Ctrl+V` paste** both turn into blue inline chips; **Claude Code / Gemini CLI / OpenCode / VS Code** auto-discover live **MCP Resources** |
+| **1. Capture** | Select objects or a tree branch in ADS or AEDT and click **`Copy for AI`** | Mints a 6-char ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` alongside a safe fallback-preserving companion HTML span (`EDA_COPY_LINK_FORMAT=mcp-resource\|eda\|at`, opt-out via `EDA_COPY_HTML=0`), and triggers `notifications/resources/list_changed` |
+| **2. Compose** | Paste links anywhere—or type **`@`** to pick live sessions (`eda://live/…`) & recent captures | **Codex App & Codex VS Code**: both two-step **`@` → `EDA Bridge Runtime`** AND **`Ctrl+V` paste** (via companion `CF_HTML` / `/ui` `COPY`) insert native clickable `resourceMention` cards (zero plugin); **DeepSeek Harness**: one-step **`@`** AND **`Ctrl+V` paste** both turn into blue inline chips; **Claude Desktop / Claude Code / Gemini CLI / OpenCode / VS Code** discover live **MCP Resources** |
 | **3. Execute** | Ask the agent to check docs, inspect parameters, tweak live, or run EM/circuit sweeps | Read-only `eda.inspect`, default direct `eda.run(mode="live")` (single `Ctrl+Z` / `Undo`, never auto-saves), zero-copy `mode="background"` in-place solve, or opt-in bounded `mode="copy_solve"` |
 
 ---
 
-## Visual Showcase & How to Read Cards, Links & `/ui` (`v0.5.0a3`)
+## Visual Showcase & How to Read Cards, Links & `/ui` (`v0.5.0a4`)
 
 ### 1. Codex Desktop App vs DeepSeek Harness (`DSH`) — `@` & Link Paste
 
@@ -54,11 +54,11 @@ Different AI harnesses handle `@` pickers and pasted `[Label](mcp-resource://…
 | ![Codex Desktop App two-step @ picker showing red EDA Bridge Runtime scope chip with recent captures and live sessions](docs/assets/readme/v05-codex-at-picker.png) | ![DeepSeek Harness @ picker listing top EDA section with recent captures, live sessions, and green EDA button](docs/assets/readme/v05-dsh-at-picker.png) |
 | *Type `@` → select `EDA Bridge Runtime` → the red scope chip appears and lists recent captures above `Live` sessions.* | *Type `@` directly → the `EDA` group appears at the top (captures + `Live` sessions), with the green `● EDA` console button below.* |
 
-- **Codex Desktop App & Codex VS Code (`@` vs `Ctrl+V`):**
-  - **Use `@` → `EDA Bridge Runtime` for native cards:** Typing `@PatchAnt` directly searches workspace files only. Pick **`EDA Bridge Runtime`** first so the red `[ ] EDA Bridge Runtime` scope chip appears, then press Enter on any capture or `Live` session to insert a **native clickable `resourceMention` card** (clicking opens Codex's MCP Resource preview drawer).
-  - **What happens when you `Ctrl+V` paste a link:** Pasting plain-text `[HFSS 3D@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F9b4e10)` stays literal text in Codex (and Codex escapes `(` as `\(` on send: `[Label]\(mcp-resource://…)`). **Nothing is broken**—`eda.context` strips the escape and resolves the 6-char ID cleanly; you simply don't get a card unless picked via `@`.
+- **Codex Desktop App & Codex VS Code (`@` & `Ctrl+V` both insert native cards in `v0.5.0a4`):**
+  - **Two-step `@` → `EDA Bridge Runtime`:** Typing `@PatchAnt` directly searches workspace files only. Pick **`EDA Bridge Runtime`** first so the red `[ ] EDA Bridge Runtime` scope chip appears, then press Enter on any capture or `Live` session to insert a **native clickable `resourceMention` card** (clicking opens Codex's MCP Resource preview drawer).
+  - **`Ctrl+V` paste from `Copy for AI`, `/ui` `COPY`/`COPY LIVE`, or `--mirror-remote-clipboard`:** Starting in `v0.5.0a4`, clipboard writes include a companion fallback-preserving `<span resource-mention-resource-uri="eda://…" …>[Label](mcp-resource://…)</span>` HTML flavor alongside UTF-8 `text/plain` (Windows `CF_HTML`, Qt `QMimeData` in ADS, browser `ClipboardItem` in `/ui`; opt-out via `EDA_COPY_HTML=0`). **Codex Desktop App & Codex VS Code collapse `Ctrl+V` directly into clickable native cards** with zero plugin, while `Ctrl+Shift+V` (or plain-text-only paste) still resolves cleanly via `eda.context` even if Codex escapes `(` as `\(`.
 - **DeepSeek Harness (`DSH 0.2.2-rc.5+`, `@` & `Ctrl+V`):**
-  - **Both `@` and `Ctrl+V` produce native blue inline chips:** Pasting `[Label](mcp-resource://…)` or `[Label](eda://c/…)` collapses immediately into the blue `@ Label` inline chips shown in the top banner (`v05-dsh-inline-chips.png`), and stays a compact pill in sent message bubbles. Clicking the green **`● EDA`** pill opens the `/ui` management console directly.
+  - **Both `@` and `Ctrl+V` produce native blue inline chips:** DSH reads `text/plain` only (zero side effect from companion HTML). Pasting `[Label](mcp-resource://…)` or `[Label](eda://c/…)` collapses immediately into the blue `@ Label` inline chips shown in the top banner (`v05-dsh-inline-chips.png`), and stays a compact pill in sent message bubbles. Clicking the green **`● EDA`** pill opens the `/ui` management console directly.
 
 ### 2. How to Read & Decode Context Links, Cards & `@` Entries
 
@@ -76,7 +76,7 @@ Different AI harnesses handle `@` pickers and pasted `[Label](mcp-resource://…
 | :--- | :--- | :--- |
 | **`eda://c/<6-char>`** (e.g. `HFSS 3D@lab-gpu · PatchAnt · Port1`) | **Captured snapshot** from clicking `Copy for AI` | Resolves exact host, `(pid, port)`, project/workspace path, design/cellview, selected objects, and stat/fingerprint revision |
 | **`eda://live/<conn>`** (e.g. `ADS · Live (ads-local)`, `AnsysEM@lab-gpu · Live (hfss-lab-gpu)`) | **Live session handle** from `@` picker or `/ui` **`COPY LIVE`** | Binds directly to the currently active EDA window on that connection without needing a fresh `Copy for AI` click |
-| **`[Label]\(mcp-resource://…)`** *(backslash before `(`)* | **Normal Codex plain-text paste escape** (`remark-stringify`) | `eda.context` automatically extracts the 6-char ID (`9b4e10`) despite `\(`—fully functional, just rendered as text |
+| **`[Label]\(mcp-resource://…)`** *(backslash before `(`)* | **Plain-text paste escape in Codex** (`Ctrl+Shift+V` or plain-text-only clipboard) | `eda.context` automatically extracts the 6-char ID (`9b4e10`) despite `\(`—use normal `Ctrl+V` (`v0.5.0a4` dual clipboard) or **`@` → `EDA Bridge Runtime`** for a clickable card |
 | **Gray subtitle in `@` pickers** | **Disambiguation metadata** | `library:cell:view · host` or `design · host` for captures; `<EDA version> · <host> · live session` for live handles |
 
 ### 3. How to Open & Read the `/ui` Management Web Console
@@ -108,44 +108,45 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 
 ## Ecosystem & Verified Harness Support Matrix
 
-### Companion Vendor Bridges (Align on `v0.5.0a3`)
+### Companion Vendor Bridges (Align on `v0.5.0a4`)
 
 | Package | Role | Supported EDA Versions & Capabilities |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.5.0a3`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, SSH Worker Kernel provisioner, `/ui` console | Windows & Linux · Zero third-party Python dependencies (`dependencies = []`) |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.5.0a3`) | Keysight ADS DE/DDS addon + execution bridge | ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.5.0a3`) | Ansys AEDT add-in + execution bridge | AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.5.0a4`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, SSH Worker Kernel provisioner, `/ui` console | Windows & Linux · Zero third-party Python dependencies (`dependencies = []`) |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.5.0a4`) | Keysight ADS DE/DDS addon + execution bridge | ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.5.0a4`) | Ansys AEDT add-in + execution bridge | AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 
 Each harness below was audited directly against its installed client bundle/binary and live MCP protocol support:
 
-| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste of `[Label](mcp-resource://…)` | Recommended `EDA_COPY_LINK_FORMAT` |
+| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.5.0a4` Dual Clipboard) | Recommended `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ⚠️ Plain text (escapes `\(` on send); still resolved cleanly by `eda.context` | `mcp-resource` *(default; use `@` for cards)* |
-| **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ⚠️ Plain text; resolved cleanly by `eda.context` | `mcp-resource` *(default; use `@` for cards)* |
-| **DeepSeek Harness (`DSH`)** (`0.2.2-rc.5+`) | One-step: **`@`** → top **`EDA`** group (`/v1/mentions`) | ✅ Blue inline chip + sent pill (`ReferenceChipNode`) | ✅ **Auto-collapses into blue inline chip immediately** (accepts `mcp-resource://` & `eda://`) | `mcp-resource` or `eda` |
+| **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ✅ **Auto-collapses into clickable `resourceMention` card** (`CF_HTML` / `/ui` `COPY`); plain-text paste still resolves via `eda.context` | `mcp-resource` *(default)* |
+| **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ✅ **Auto-collapses into native `resourceMention` card** (`span[resource-mention-*]`) | `mcp-resource` *(default)* |
+| **DeepSeek Harness (`DSH`)** (`0.2.2-rc.5+`) | One-step: **`@`** → top **`EDA`** group (`/v1/mentions`) | ✅ Blue inline chip + sent pill (`ReferenceChipNode`) | ✅ **Auto-collapses into blue inline chip immediately** (reads `text/plain` only; zero HTML side effect) | `mcp-resource` or `eda` |
+| **Claude Desktop** | **`+` / Connectors / `@`** attaches live **MCP Resources** (`eda://c/…`, `eda://live/…`) | ✅ Native MCP Resource attachment chip | Preserves full `[Label](mcp-resource://…)` text (zero ID loss); resolved cleanly by `eda.context` | `mcp-resource` or `eda` |
 | **Claude Code CLI** (`2.1+`) | **`@`** fuzzy-completes `@eda-bridge-runtime:eda://…` (`list_changed`) | ⚠️ Highlighted `@server:uri` + client auto-read | Plain text (`eda.context`); paste `@eda-bridge-runtime:eda://c/<id>` for client auto-read | `at` *(auto-read paste)* or `eda` |
 | **Claude Code VS Code Ext** | Webview `@` searches workspace files only (CLI handles `@server:uri`) | ⚠️ Files only in GUI `@` | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
 | **Gemini CLI** (`0.67+`) | **`@`** completes MCP resources (`ResourceRegistry` + `list_changed`) | ⚠️ `@server:uri` + client resource read card | Plain text (`eda.context`); paste `@eda-bridge-runtime:eda://c/<id>` for client auto-read | `at` *(auto-read paste)* or `eda` |
 | **OpenCode CLI** (`1.18+`) | **`@`** completes MCP resources (`list_changed` live refresh) | ✅ TUI `extmark` highlighted badge + auto-read | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
 | **VS Code Native Chat** (`1.140+`) | **`Add Context → MCP Resources`** + `/mcp.eda-bridge-runtime.*` prompts | ✅ Native Chat Context Pill | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
-| **Codex CLI** (`0.173+`) | Workspace files only (uses 5 MCP tools + `read_mcp_resource`) | — | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
-| **Antigravity / Cursor / ZCode** | Standard 5 MCP tools + `read_mcp_resource` | — | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
+| **ZCode (`3.17+`) & WorkBuddy (`5.9+`)** | Standard 5 MCP tools (`mcp.servers` / `.mcp.json`) + MCP Apps host | — | Plain text (ZCode reads `text/plain` only); resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
+| **Codex CLI (`0.173+`), Antigravity, Cursor** | Standard 5 MCP tools + `read_mcp_resource` | — | Plain text; resolved cleanly by `eda.context` | `eda` or `mcp-resource` |
 
-> **Copy link format (`EDA_COPY_LINK_FORMAT`):** Defaults to `mcp-resource` (`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`) so pasting auto-collapses into blue inline chips in **DeepSeek Harness** and resolves cleanly via `eda.context` everywhere (in **Codex App / VS Code**, use **`@` → `EDA Bridge Runtime`** whenever you want a clickable card). Set `EDA_COPY_LINK_FORMAT=eda` for shortest `[Label](eda://c/<id>)` links, or `EDA_COPY_LINK_FORMAT=at` for `@eda-bridge-runtime:eda://c/<id>` client-side auto-read paste in **Claude Code CLI / Gemini CLI** (`EDA_MCP_SERVER_NAME` overrides the server name).
+> **Copy format & companion HTML (`EDA_COPY_LINK_FORMAT`, `EDA_COPY_HTML`):** Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)`) with a fallback-preserving companion HTML span (`<span resource-mention-resource-uri="eda://…" …>[Label](mcp-resource://…)</span>`) so **`Ctrl+V` natively turns into cards in both Codex App / VS Code AND DeepSeek Harness** while non-Codex rich-text editors (Claude Desktop, Notion, Feishu, Word) harmlessly strip unknown attributes and preserve the exact link text with zero ID loss. Set `EDA_COPY_HTML=0` for plain-text-only clipboard writes, `EDA_COPY_LINK_FORMAT=eda` for shortest `[Label](eda://c/<id>)` links, or `EDA_COPY_LINK_FORMAT=at` for `@eda-bridge-runtime:eda://c/<id>` client-side auto-read paste in **Claude Code CLI / Gemini CLI** (`EDA_MCP_SERVER_NAME` overrides the server name).
 
 ---
 
-## 3-Minute Quick Start (`v0.5.0a3`)
+## 3-Minute Quick Start (`v0.5.0a4`)
 
 ### Option A — Local Workstation (AI Client + ADS / AEDT on the Same PC)
 
 ```console
 # 1. Install the vendor bridge(s) with --include-deps so eda-runtime is on PATH
-pipx install --include-deps "ads-agent-bridge==0.5.0a3"
+pipx install --include-deps "ads-agent-bridge==0.5.0a4"
 # and/or:
-pipx install --include-deps "ansysem-agent-bridge==0.5.0a3"
+pipx install --include-deps "ansysem-agent-bridge==0.5.0a4"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
 ads-agent setup          # and/or: ansysem-agent setup
@@ -155,11 +156,11 @@ eda-runtime doctor --probe
 
 ### Option B — Laptop AI Client + Remote Linux EDA Server (SSH)
 
-1. **On the remote Linux EDA server**: install the bridge (`pipx install "ads-agent-bridge==0.5.0a3"` and/or `pipx install "ansysem-agent-bridge==0.5.0a3"`) and run `ads-agent setup` / `ansysem-agent setup`.
-2. **On your laptop**: install `eda-bridge-runtime==0.5.0a3` and provision the self-contained Worker Kernel over passwordless SSH in one command:
+1. **On the remote Linux EDA server**: install the bridge (`pipx install "ads-agent-bridge==0.5.0a4"` and/or `pipx install "ansysem-agent-bridge==0.5.0a4"`) and run `ads-agent setup` / `ansysem-agent setup`.
+2. **On your laptop**: install `eda-bridge-runtime==0.5.0a4` and provision the self-contained Worker Kernel over passwordless SSH in one command:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.5.0a3"
+python -m pip install "eda-bridge-runtime==0.5.0a4"
 eda-runtime connect --ssh user@eda-host --display :10
 eda-runtime doctor --probe
 
@@ -198,7 +199,7 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 | **Tool** | `eda.job` | Durable lifecycle control: `status`, `wait`, `cancel` (reaps isolated solver PID tree), and `rollback` (by `patch_id`). |
 | **Resources** | `eda://c/{id}`, `eda://live/{connection}`, `eda://recent`, `eda://connections` | Standard MCP `resources/list`, `resources/templates/list`, `resources/read`, plus live `notifications/resources/list_changed` push on new local captures. |
 
-### Architecture Highlights (`v0.5.0a3`)
+### Architecture Highlights (`v0.5.0a4`)
 
 - **Protocol v2 Dual-Lane Transport (`eda-bridge.protocol/v2`)**: Separates a non-blocking **Fast Lane** (`bridge.info`, `context.list`, `context.get`, `docs.*`, `job.status`, `job.cancel`) from the **Exec Lane** (`eda.inspect`, `eda.live_patch`, `eda.copy_solve`, `eda.rollback`) across 13 canonical operations with flat `eda-runtime.response/v2` envelopes.
 - **Zero-Dependency Worker Kernel**: Remote SSH provisioning ships only the 25-module pure-stdlib `eda_bridge_runtime.kernel` subset—no UI, MCP, or client bloat on remote EDA hosts.
@@ -259,7 +260,7 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 
 <details>
 <summary><strong>4. How do I upgrade from <code>v0.3.0a1</code> / <code>v0.4.0a1</code>?</strong></summary>
-<p>Upgrade all three packages to <code>0.5.0a3</code> and re-run <code>ads-agent addon install</code> and/or <code>ansysem-agent context-addin install</code>—both installers automatically prune legacy popover files and old extra toolbar buttons. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
+<p>Upgrade all three packages to <code>0.5.0a4</code> and re-run <code>ads-agent addon install</code> and/or <code>ansysem-agent context-addin install</code>—both installers automatically prune legacy popover files and old extra toolbar buttons. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
 </details>
 
 - **Contracts & Schemas**: [Protocol v2 Contract](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)
