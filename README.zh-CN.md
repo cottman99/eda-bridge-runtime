@@ -20,7 +20,7 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="在一条对话中混用本地 Keysight ADS 与远程 SSH Ansys HFSS 原生行内胶囊" width="820">
 </p>
 
-**EDA Bridge Runtime（`v0.5.0a4`）** 是开源的 **Model Context Protocol（MCP）服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **Codex Desktop App & VS Code**、**DeepSeek Harness**、**Claude Desktop**、**Claude Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat**、**ZCode**、**WorkBuddy**、**Antigravity**、**Cursor** 等主流 AI 编程客户端，安全连接至 **Windows / Linux** 上的 **Keysight ADS**（DE 原理图/版图、DDS、Momentum EM）与 **Ansys Electronics Desktop（AEDT）**（3D HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。
+**EDA Bridge Runtime（`v0.5.0a5`）** 是开源的 **Model Context Protocol（MCP）服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，让 **Windows、macOS 或 Linux** 主控端上的 **Codex Desktop App & VS Code**、**DeepSeek Harness**、**Claude Desktop**、**Claude Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat**、**ZCode**、**WorkBuddy**、**Antigravity**、**Cursor** 等主流 AI 客户端，安全连接至 **Windows / Linux** 宿主机上的 **Keysight ADS**（DE 原理图/版图、DDS、Momentum EM）与 **Ansys Electronics Desktop（AEDT）**（3D HFSS、HFSS 3D Layout、PyAEDT、PyEDB）。
 
 告别 EDA 内复杂弹窗与暂存队列——整个 EDA 界面只保留**一个 `Copy for AI` 动作**（或在 AI 对话框里直接输入 **`@`** 实时检索在线会话与最近捕获），复制原生胶囊友好链接并由规范 `eda://c/<id>` / `eda://live/<connection>` **MCP Resources** 驱动，私有 PDK、工程与官方文档始终留在 EDA 宿主机本地。
 
@@ -43,22 +43,28 @@ flowchart LR
 
 ---
 
-## 实景效果与卡片 / 链接 / `/ui` 解读指南（`v0.5.0a4`）
+## 实景效果与卡片 / 链接 / `/ui` 解读指南（`v0.5.0a5`）
 
 ### 1. Codex Desktop App 与 DeepSeek Harness（`DSH`）实景对照：`@` 触发与粘贴链接
-
-不同 AI 客户端对 `@` 菜单与粘贴 `[Label](mcp-resource://…)` 链接的交互机制并不相同，以下是两款主力桌面 App 的实拍对照：
 
 | Codex Desktop App — 两步 `@` 选择器 | DeepSeek Harness（`DSH`）— 一步 `@` 选择器 |
 | :---: | :---: |
 | ![Codex Desktop App 两步 @ 选择器展示红色 EDA Bridge Runtime 范围徽章、近期捕获与在线会话](docs/assets/readme/v05-codex-at-picker.png) | ![DeepSeek Harness 一步 @ 选择器在顶部 EDA 分组列出近期捕获与在线会话，底部显示绿色 EDA 控制台按钮](docs/assets/readme/v05-dsh-at-picker.png) |
 | *输入 `@` → 先选 `EDA Bridge Runtime`，出现红色范围徽章后立即列出近期捕获（上方）与 `Live` 在线会话（下方）。* | *直接输入 `@` 就在顶部弹出 `EDA` 分组（同时列出近期捕获与 `Live` 会话），输入框下方带绿色 `● EDA` 管理入口。* |
 
-- **Codex Desktop App & Codex VS Code（`v0.5.0a4` 起 `@` 与 `Ctrl+V` 均直出原生卡片）：**
-  - **两步 `@` → `EDA Bridge Runtime`**：直接输入 `@PatchAnt` 只会搜索当前工作区文件；先选中 **`EDA Bridge Runtime`** 出现红色 `[ ] EDA Bridge Runtime` 范围徽章，再回车选取任意捕获或 `Live` 会话即可插入**可点击的原生 `resourceMention` 卡片**（点击可在右侧展开 MCP Resource 预览抽屉）。
-  - **直接 `Ctrl+V` 粘贴（来自 `Copy for AI`、`/ui` `COPY`/`COPY LIVE` 或 `--mirror-remote-clipboard`）**：`v0.5.0a4` 在写入 UTF-8 `text/plain` 的同时附带安全回退 `<span resource-mention-resource-uri="eda://…" …>[Label](mcp-resource://…)</span>` HTML 格式（Windows `CF_HTML`、ADS Qt `QMimeData`、`/ui` 浏览器 `ClipboardItem`，可通过 `EDA_COPY_HTML=0` 关闭）。**Codex Desktop App 与 Codex VS Code 粘贴后直接折成原生可点击卡片**且不再出现 `\(` 转义；若按 `Ctrl+Shift+V` 或粘贴纯文本，仍会由 `eda.context` 自动剥离转义并正确解析。
-- **DeepSeek Harness（`DSH 0.2.2-rc.5+`，`@` 与 `Ctrl+V` 全原生）：**
-  - **`@` 选取与 `Ctrl+V` 粘贴均直接变蓝色行内胶囊**：DSH 仅读取 `text/plain`（对伴随 HTML 零副作用）。粘贴 `[Label](mcp-resource://…)` 或 `[Label](eda://c/…)` 会立即折叠成顶部主图（`v05-dsh-inline-chips.png`）中的蓝色 `@ Label` 行内胶囊，发送后在气泡中同样保持圆角胶囊卡片。点击输入框左下角绿色 **`● EDA`** 按钮可直接打开 `/ui` 管理网页。
+#### Codex 里哪些场景会直接变卡片？（一眼看懂）
+
+| 你从哪里复制 / 怎么选 | 进 Codex 后的样子 | AI 能不能正常识别 |
+| :--- | :--- | :---: |
+| **本机** ADS / HFSS 点 `Copy for AI` → `Ctrl+V` | ✅ **直接变可点击卡片** | ✅ 能 |
+| **`/ui` 管理网页**点 `COPY` / `COPY LIVE` → `Ctrl+V`（Windows / macOS / Linux 通用） | ✅ **直接变可点击卡片** | ✅ 能 |
+| **远端 SSH 服务器** + 本机开着 `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **直接变可点击卡片** | ✅ 能 |
+| **在 Codex 里打 `@` → 选 `EDA Bridge Runtime` → 选第一条**（Windows / macOS / Linux 通用） | ✅ **直接变可点击卡片** | ✅ 能 |
+| **远程桌面（`mstsc` / RDP / VNC）**直接复制回来 → `Ctrl+V` | ⚠️ **纯文本链接**（远程桌面只传纯文字，会自动扔掉隐藏格式信息） | ✅ **一样能正常用**（`eda.context` 自动解析） |
+
+> **日常使用记住这 2 句（Windows / macOS / Linux 主控全适用）：**
+> - **在 DeepSeek Harness（`DSH`）里**：无论本机还是远程桌面，随便 **`Ctrl+V`** 或 **`@`**，全部自动变蓝色胶囊（见顶部主图 `v05-dsh-inline-chips.png`）。
+> - **在 Codex Desktop / Codex VS Code 里**：本机复制或 `/ui` 网页复制直接 **`Ctrl+V`** 变卡片；连远程桌面（如 `mstsc` / VNC）时直接 **`Ctrl+V`** 也能用，想要卡片就打 **`@` → `EDA Bridge Runtime`** 选最上面第一条（无需任何后台常驻剪贴板监听程序）。
 
 ### 2. 具体怎么看、怎么解读：链接、卡片与 `@` 条目解剖
 
@@ -76,7 +82,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **`eda://c/<6位ID>`**（如 `HFSS 3D@lab-gpu · PatchAnt · Port1`） | **`Copy for AI` 捕获快照** | 精确解析宿主机、`(pid, port)`、工程/工作区路径、设计/cellview、选中对象列表及修订指纹 |
 | **`eda://live/<连接名>`**（如 `ADS · Live (ads-local)`、`AnsysEM@lab-gpu · Live (hfss-lab-gpu)`） | **`Live` 在线会话句柄**（来自 `@` 列表或 `/ui` **`COPY LIVE`**） | 无需先点 `Copy for AI`，直接绑定该连接上当前已打开的实时 EDA 窗口 |
-| **`[Label]\(mcp-resource://…)`**（左括号前多出 `\`） | **Codex 纯文本粘贴转义**（`Ctrl+Shift+V` 或纯文本剪贴板） | `eda.context` 会自动忽略 `\` 并准确提取 6 位 ID（`9b4e10`）；常规 `Ctrl+V`（`v0.5.0a4` 双格式剪贴板）或 **`@` → `EDA Bridge Runtime`** 可直接出可点击卡片 |
+| **`[Label]\(mcp-resource://…)`**（左括号前多出 `\`） | **Codex 纯文本粘贴转义**（经远程桌面 RDP/VNC 或 `Ctrl+Shift+V`） | `eda.context` 会自动忽略 `\` 并准确提取 6 位 ID（`9b4e10`）；本机/`/ui` 直接 `Ctrl+V` 或打 **`@` → `EDA Bridge Runtime`** 即可出卡片 |
 | **`@` 菜单右侧 / 第二行灰色小字** | **精准消歧元信息** | 捕获项显示 `library:cell:view · host` 或 `design · host`；在线会话显示 `<EDA版本> · <host> · live session` |
 
 ### 3. `/ui` 管理网页怎么打开、怎么看、怎么用
@@ -108,22 +114,22 @@ flowchart LR
 
 ## 生态组件与实机核验客户端矩阵
 
-### 配套厂商 Bridge（三仓统一对齐 `v0.5.0a4`）
+### 配套厂商 Bridge（三仓统一对齐 `v0.5.0a5`）
 
-| 软件包 | 定位 | 支持的 EDA 版本与核心能力 |
+| 软件包 | 定位 | 支持平台与核心能力 |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.5.0a4`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、`/ui` 控制台 | Windows 与 Linux · 纯标准库零第三方依赖（`dependencies = []`） |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a4`） | Keysight ADS DE/DDS 插件与执行桥接 | ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a4`） | Ansys AEDT 插件与执行桥接 | AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.5.0a5`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a5`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a5`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
 以下每一行均基于本机已安装客户端二进制/前端源码与实机协议核验结果整理：
 
-| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.5.0a4` 双格式剪贴板） | 推荐 `EDA_COPY_LINK_FORMAT` |
+| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.5.0a5`） | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ **直接自动折叠为可点击 `resourceMention` 卡片**（经 `CF_HTML` / `/ui` `COPY`）；纯文本粘贴仍由 `eda.context` 解析 | `mcp-resource`（默认） |
-| **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ **直接自动折叠为原生 `resourceMention` 卡片**（命中 `span[resource-mention-*]`） | `mcp-resource`（默认） |
+| **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
+| **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
 | **DeepSeek Harness（`DSH`）**（`0.2.2-rc.5+`） | 一步：**`@`** → 顶部 **`EDA`** 分组（`/v1/mentions`） | ✅ 蓝色行内胶囊 + 已发气泡卡片（`ReferenceChipNode`） | ✅ **立即自动折叠为蓝色行内胶囊**（仅读 `text/plain`，对伴随 HTML 零副作用） | `mcp-resource` 或 `eda` |
 | **Claude Desktop** | **`+` / Connectors / `@`** 直接挂载 **MCP Resources**（`eda://c/…`、`eda://live/…`） | ✅ 原生 MCP Resource 附件卡片 | 原样保留完整 `[Label](mcp-resource://…)` 文本（零 ID 丢失），由 `eda.context` 正常解析 | `mcp-resource` 或 `eda` |
 | **Claude Code CLI**（`2.1+`） | **`@`** 模糊补全 `@eda-bridge-runtime:eda://…`（`list_changed` 刷新） | ⚠️ 终端 `@server:uri` 高亮 + 客户端自动读入 | 纯文本（`eda.context`）；粘贴 `@eda-bridge-runtime:eda://c/<id>` 可触发客户端自动读入 | `at`（粘贴即自动读）或 `eda` |
@@ -138,15 +144,15 @@ flowchart LR
 
 ---
 
-## 3 分钟快速上手（`v0.5.0a4`）
+## 3 分钟快速上手（`v0.5.0a5`）
 
 ### 场景 A — 本机单机模式（AI 客户端与 ADS / AEDT 在同一台电脑）
 
 ```console
 # 1. 安装所需厂商 Bridge（加 --include-deps 让 eda-runtime 自动进入 PATH）
-pipx install --include-deps "ads-agent-bridge==0.5.0a4"
+pipx install --include-deps "ads-agent-bridge==0.5.0a5"
 # 和/或：
-pipx install --include-deps "ansysem-agent-bridge==0.5.0a4"
+pipx install --include-deps "ansysem-agent-bridge==0.5.0a5"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
 ads-agent setup          # 和/或：ansysem-agent setup
@@ -154,13 +160,13 @@ eda-runtime connect --local
 eda-runtime doctor --probe
 ```
 
-### 场景 B — 笔记本 AI 客户端 + 远程 Linux EDA 服务器（SSH）
+### 场景 B — Windows / macOS / Linux 主控笔记本 + 远程 Linux EDA 服务器（SSH）
 
-1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.5.0a4"` 和/或 `pipx install "ansysem-agent-bridge==0.5.0a4"`）并执行 `ads-agent setup` / `ansysem-agent setup`。
-2. **在本地笔记本上**：安装 `eda-bridge-runtime==0.5.0a4`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
+1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.5.0a5"` 和/或 `pipx install "ansysem-agent-bridge==0.5.0a5"`）并执行 `ads-agent setup` / `ansysem-agent setup`。
+2. **在本地主控电脑（Windows / macOS / Linux）上**：安装 `eda-bridge-runtime==0.5.0a5`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
 
 ```console
-python -m pip install "eda-bridge-runtime==0.5.0a4"
+python -m pip install "eda-bridge-runtime==0.5.0a5"
 eda-runtime connect --ssh user@eda-host --display :10
 eda-runtime doctor --probe
 
@@ -199,7 +205,7 @@ eda-runtime serve --mirror-remote-clipboard
 | **工具** | `eda.job` | 持久化任务管理：`status`、`wait`、`cancel`（清理隔离求解器完整进程树）与按 `patch_id` 执行 `rollback`。 |
 | **Resources** | `eda://c/{id}`、`eda://live/{connection}`、`eda://recent`、`eda://connections` | 标准 MCP `resources/list`、`resources/templates/list`、`resources/read`，以及新捕获落盘时实时推送 `notifications/resources/list_changed`。 |
 
-### `v0.5.0a4` 底层架构精要
+### `v0.5.0a5` 底层架构精要
 
 - **Protocol v2 双通道无阻塞传输（`eda-bridge.protocol/v2`）**：将 13 个规范操作拆分为独立**快通道**（`bridge.info`、`context.list`、`context.get`、`docs.*`、`job.status`、`job.cancel`）与**执行通道**（`eda.inspect`、`eda.live_patch`、`eda.copy_solve`、`eda.rollback`），扁平 `eda-runtime.response/v2` 响应包确保 EM/电路仿真运行期间查询文档与上下文仍保持毫秒级响应。
 - **纯标准库 Worker Kernel**：SSH 远程分发包仅包含 25 个纯标准库 `eda_bridge_runtime.kernel` 模块，彻底剔除远端无关的 UI、MCP 与客户端冗余。
@@ -260,7 +266,7 @@ eda-runtime serve --mirror-remote-clipboard
 
 <details>
 <summary><strong>4. 如何从 <code>v0.3.0a1</code> / <code>v0.4.0a1</code> 平滑升级？</strong></summary>
-<p>将三个包同步升级至 <code>0.5.0a4</code>，再重新执行 <code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧弹窗文件与多余工具栏按钮。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
+<p>将三个包同步升级至 <code>0.5.0a5</code>，再重新执行 <code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧弹窗文件与多余工具栏按钮。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
 </details>
 
 - **协议契约与 Schema**：[Protocol v2 规范](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)

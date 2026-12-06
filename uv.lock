@@ -145,7 +145,7 @@ toml = [
 
 [[package]]
 name = "eda-bridge-runtime"
-version = "0.5.0a4"
+version = "0.5.0a5"
 source = { editable = "." }
 
 [package.optional-dependencies]
