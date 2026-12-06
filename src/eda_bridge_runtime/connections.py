@@ -46,6 +46,20 @@ _EDA_SHORT_ALIASES: dict[str, str] = {
     "twinbuilder": "ansysem",
     "edb": "ansysem",
     "pyedb": "ansysem",
+    "virtuoso": "virtuoso",
+    "cadence-virtuoso": "virtuoso",
+    "cadence_virtuoso": "virtuoso",
+    "cadence virtuoso": "virtuoso",
+    "virtuoso-ic": "virtuoso",
+    "ic": "virtuoso",
+    "maestro": "virtuoso",
+    "adexl": "virtuoso",
+    "ade-xl": "virtuoso",
+    "ade-assembler": "virtuoso",
+    "ade-explorer": "virtuoso",
+    "viva": "virtuoso",
+    "spectre": "virtuoso",
+    "ocean": "virtuoso",
 }
 
 

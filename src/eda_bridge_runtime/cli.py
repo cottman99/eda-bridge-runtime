@@ -61,7 +61,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     connect.add_argument("--registry", type=Path)
     target = connect.add_mutually_exclusive_group(required=True)
-    target.add_argument("--local", action="store_true", help="Connect local ADS/AEDT installs.")
+    target.add_argument(
+        "--local", action="store_true", help="Connect local ADS/AEDT/Virtuoso installs."
+    )
     target.add_argument("--ssh", metavar="HOST", help="Provision and connect an SSH host.")
     connect.add_argument("--remote-dir", default="~/.eda-bridge-worker")
     connect.add_argument("--ssh-option", action="append", default=[])
@@ -69,6 +71,7 @@ def _parser() -> argparse.ArgumentParser:
     connect.add_argument("--display", help="Optional X11 DISPLAY (e.g. :10).")
     connect.add_argument("--ads-root", action="append", default=[], dest="ads_roots")
     connect.add_argument("--ansysem-root", action="append", default=[], dest="ansysem_roots")
+    connect.add_argument("--virtuoso-root", action="append", default=[], dest="virtuoso_roots")
     connect.add_argument("--remote-python", help="Optional remote Python >= 3.10 executable.")
     connect.add_argument("--no-verify", action="store_true")
 
@@ -206,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
 
         ads_pkg = _locate_package_root("ads_agent_bridge")
         ansys_pkg = _locate_package_root("ansysem_agent_bridge")
+        virt_pkg = _locate_package_root("virtuoso_agent_bridge")
         print(
             json.dumps(
                 {
@@ -218,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                     "bridges": {
                         "ads_agent_bridge": str(ads_pkg) if ads_pkg else None,
                         "ansysem_agent_bridge": str(ansys_pkg) if ansys_pkg else None,
+                        "virtuoso_agent_bridge": str(virt_pkg) if virt_pkg else None,
                     },
                     "server": server_diag,
                     "connections": conns,
@@ -239,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
                 registry,
                 ads_roots=list(args.ads_roots),
                 ansysem_roots=list(args.ansysem_roots),
+                virtuoso_roots=list(args.virtuoso_roots),
                 verify=not args.no_verify,
             )
         else:
@@ -251,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
                 connection_prefix=args.prefix,
                 ads_roots=list(args.ads_roots),
                 ansysem_roots=list(args.ansysem_roots),
+                virtuoso_roots=list(args.virtuoso_roots),
                 remote_python=args.remote_python,
                 display=args.display,
             )

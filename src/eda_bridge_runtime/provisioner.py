@@ -7,10 +7,12 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -67,10 +69,11 @@ def _build_diagnostic_prompt(
         lines.append(
             f"- Probe: python={probed.get('python')} ({probed.get('python_version')}), "
             f"ads={len(probed.get('ads') or [])}, ansysem={len(probed.get('ansysem') or [])}, "
-            f"displays={probed.get('displays')}"
+            f"virtuoso={len(probed.get('virtuoso') or [])}, displays={probed.get('displays')}"
         )
     lines.append(
-        "Verify passwordless SSH, remote ADS/AEDT install paths, or a Python >= 3.10 interpreter."
+        "Verify passwordless SSH, remote ADS/AEDT/Virtuoso install paths, "
+        "or a Python >= 3.10 interpreter."
     )
     return "\n".join(lines)
 
@@ -104,7 +107,7 @@ if [ -z "$PY_BIN" ]; then
 fi
 
 "$PY_BIN" - <<'PYEOF'
-import glob, json, os, re, socket, sys
+import glob, json, os, re, shutil, socket, sys
 from pathlib import Path
 
 home = Path.home()
@@ -175,6 +178,148 @@ def detect_ansysem():
             })
     return found
 
+def _pid_alive(pid):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5
+        try:
+            exit_code = wintypes.DWORD()
+            return (
+                bool(kernel.GetExitCodeProcess(handle, ctypes.byref(exit_code)))
+                and exit_code.value == 259
+            )
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    stat_path = Path(f"/proc/{pid}/stat")
+    if stat_path.is_file():
+        try:
+            text = stat_path.read_text(encoding="utf-8", errors="replace")
+            rp = text.rfind(")")
+            if rp != -1:
+                rest = text[rp + 1 :].lstrip()
+                if rest and rest[0] == "Z":
+                    return False
+        except OSError:
+            pass
+    return True
+
+def _virtuoso_root_from_bin(bin_path):
+    if not bin_path:
+        return None
+    try:
+        p = Path(bin_path).resolve()
+    except OSError:
+        p = Path(bin_path)
+    for anc in (p.parent, *p.parents):
+        if (
+            (anc / "tools" / "dfII" / "bin" / "virtuoso").exists()
+            or (anc / "tools.lnx86" / "dfII" / "bin" / "virtuoso").exists()
+            or (anc / "bin" / "virtuoso").exists()
+        ):
+            return str(anc)
+    return None
+
+def detect_virtuoso():
+    virt_env = (
+        os.environ.get("VIRTUOSO_AGENT_DATA_DIR", "").strip()
+        or os.environ.get("VIRTUOSO_AGENT_HOME", "").strip()
+    )
+    virt_home = Path(virt_env).expanduser() if virt_env else (home / ".virtuoso-agent")
+    sess_dir = virt_home / "sessions"
+    live_sessions = []
+    candidates = []
+    if sess_dir.is_dir():
+        for spath in sorted(sess_dir.glob("*.json")):
+            try:
+                sdata = json.loads(spath.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(sdata, dict):
+                continue
+            pid = sdata.get("pid")
+            if not _pid_alive(pid):
+                continue
+            sock = str(sdata.get("sock") or "").strip()
+            cds_dir = str(sdata.get("cds_inst_dir") or "").strip()
+            live_sessions.append({
+                "pid": pid,
+                "sock": sock,
+                "sock_exists": bool(sock and os.path.lexists(sock)),
+                "cds_inst_dir": cds_dir,
+                "display": sdata.get("display"),
+                "virtuoso_version": sdata.get("virtuoso_version"),
+            })
+            if cds_dir:
+                candidates.append(cds_dir)
+
+    for env_key in ("CDS_INST_DIR", "CDSHOME", "CDS_HOME", "CADENCE_HOME", "CDS_ROOT"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            candidates.append(val)
+
+    tools = {name: shutil.which(name) for name in ("virtuoso", "spectre", "ocean")}
+    for tool_name in ("virtuoso", "ocean"):
+        inferred = _virtuoso_root_from_bin(tools.get(tool_name))
+        if inferred:
+            candidates.append(inferred)
+
+    for pat in (
+        str(home / "eda" / "cadence" / "IC*"),
+        str(home / "cadence" / "IC*"),
+        "/opt/cadence/IC*",
+        "/tools/cadence/IC*",
+        "/usr/local/cadence/IC*",
+    ):
+        candidates.extend(sorted(glob.glob(pat), reverse=True))
+
+    found = []
+    seen = set()
+    session_roots = {s["cds_inst_dir"] for s in live_sessions if s.get("cds_inst_dir")}
+    for c in candidates:
+        p = Path(c)
+        if not p.is_dir():
+            continue
+        real = str(p.resolve())
+        if real in seen:
+            continue
+        has_virt = (
+            (p / "tools" / "dfII" / "bin" / "virtuoso").exists()
+            or (p / "tools.lnx86" / "dfII" / "bin" / "virtuoso").exists()
+            or (p / "bin" / "virtuoso").exists()
+        )
+        if has_virt or c in session_roots or real in session_roots:
+            seen.add(real)
+            docs_finder = p / "doc" / "finder" / "SKILL"
+            found.append({
+                "root": real,
+                "name": p.name,
+                "docs_root": str(docs_finder) if docs_finder.is_dir() else "",
+            })
+    return {
+        "installs": found,
+        "sessions": live_sessions,
+        "tools": tools,
+    }
+
 def detect_displays():
     uid = os.getuid()
     displays = []
@@ -189,6 +334,7 @@ def detect_displays():
                     continue
     return displays
 
+virtuoso_info = detect_virtuoso()
 print(json.dumps({
     "ok": True,
     "hostname": socket.gethostname(),
@@ -197,6 +343,9 @@ print(json.dumps({
     "python_version": sys.version.split()[0],
     "ads": detect_ads(),
     "ansysem": detect_ansysem(),
+    "virtuoso": virtuoso_info["installs"],
+    "virtuoso_sessions": virtuoso_info["sessions"],
+    "virtuoso_tools": virtuoso_info["tools"],
     "displays": detect_displays(),
 }, ensure_ascii=False))
 PYEOF
@@ -259,6 +408,13 @@ def _resolve_provision_connection_id(
     return f"{prefix}-{default_suffix}"[:64]
 
 
+_BRIDGE_REPO_PACKAGES: tuple[tuple[str, str], ...] = (
+    ("ads_agent_bridge", "ads-agent-bridge"),
+    ("ansysem_agent_bridge", "ansysem-agent-bridge"),
+    ("virtuoso_agent_bridge", "virtuoso-agent-bridge"),
+)
+
+
 def _locate_package_root(
     package_name: str, extra_search_dirs: list[Path] | None = None
 ) -> Path | None:
@@ -272,13 +428,9 @@ def _locate_package_root(
     runtime_pkg = Path(__file__).resolve().parent
     repo_root = runtime_pkg.parent.parent
     search_roots = list(extra_search_dirs or [])
-    search_roots.extend(
-        [
-            repo_root / "src",
-            repo_root.parent / "ads-agent-bridge" / "src",
-            repo_root.parent / "ansysem-agent-bridge" / "src",
-        ]
-    )
+    search_roots.append(repo_root / "src")
+    for _, repo_dir_name in _BRIDGE_REPO_PACKAGES:
+        search_roots.append(repo_root.parent / repo_dir_name / "src")
     for root in search_roots:
         cand = root / package_name
         if cand.is_dir() and (cand / "__init__.py").is_file():
@@ -288,7 +440,12 @@ def _locate_package_root(
 
 def build_stdlib_bundle(
     *,
-    packages: tuple[str, ...] = ("eda_bridge_runtime", "ads_agent_bridge", "ansysem_agent_bridge"),
+    packages: tuple[str, ...] = (
+        "eda_bridge_runtime",
+        "ads_agent_bridge",
+        "ansysem_agent_bridge",
+        "virtuoso_agent_bridge",
+    ),
     extra_search_dirs: list[Path] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Build an in-memory .tar.gz containing ONLY the Worker Kernel subset + bridge packages."""
@@ -326,7 +483,12 @@ def build_stdlib_bundle(
 
             parent = pkg_dir.parent
             for item in sorted(pkg_dir.rglob("*")):
-                if "__pycache__" in item.parts or item.suffix in {".pyc", ".pyo"}:
+                if any(
+                    part in {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git"}
+                    for part in item.parts
+                ):
+                    continue
+                if item.suffix in {".pyc", ".pyo", ".swp", ".tmp"} or ".tmp." in item.name:
                     continue
                 if item.is_file():
                     rel = item.relative_to(parent).as_posix()
@@ -557,14 +719,92 @@ def discover_local_targets() -> dict[str, Any]:
         except Exception:
             pass
 
+    virtuoso_roots: list[dict[str, str]] = []
+    seen_virt: set[str] = set()
+
+    def _add_virtuoso(root_path: Path, name: str) -> None:
+        try:
+            resolved = root_path.resolve()
+        except OSError:
+            return
+        key = os.path.normcase(str(resolved))
+        if resolved.is_dir() and key not in seen_virt:
+            seen_virt.add(key)
+            virtuoso_roots.append({"root": str(resolved), "name": name})
+
+    for env_key in ("CDS_INST_DIR", "CDSHOME", "CDS_HOME", "CADENCE_HOME", "CDS_ROOT"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            p = Path(val).expanduser()
+            _add_virtuoso(p, p.name)
+
+    virt_env = (
+        os.environ.get("VIRTUOSO_AGENT_DATA_DIR", "").strip()
+        or os.environ.get("VIRTUOSO_AGENT_HOME", "").strip()
+    )
+    virt_sess_dir = (
+        Path(virt_env).expanduser() if virt_env else (Path.home() / ".virtuoso-agent")
+    ) / "sessions"
+    if virt_sess_dir.is_dir():
+        for spath in sorted(virt_sess_dir.glob("*.json")):
+            with suppress(OSError, ValueError):
+                sdata = json.loads(spath.read_text(encoding="utf-8"))
+                if isinstance(sdata, dict):
+                    cds_dir = str(sdata.get("cds_inst_dir") or "").strip()
+                    if cds_dir:
+                        p = Path(cds_dir).expanduser()
+                        _add_virtuoso(p, str(sdata.get("virtuoso_version") or p.name))
+
+    virt_bin = shutil.which("virtuoso") or shutil.which("ocean")
+    if virt_bin:
+        bp = Path(virt_bin)
+        with suppress(OSError):
+            bp = bp.resolve()
+        for anc in (bp.parent, *bp.parents):
+            if (
+                (anc / "tools" / "dfII" / "bin" / "virtuoso").exists()
+                or (anc / "tools.lnx86" / "dfII" / "bin" / "virtuoso").exists()
+                or (anc / "bin" / "virtuoso").exists()
+            ):
+                _add_virtuoso(anc, anc.name)
+                break
+
+    virtuoso_bridge_ok = _locate_package_root("virtuoso_agent_bridge") is not None
+    if virtuoso_bridge_ok:
+        discover_virt = None
+        try:
+            from virtuoso_agent_bridge.discovery import (
+                discover_cadence_installations as discover_virt,
+            )
+        except Exception:
+            try:
+                from virtuoso_agent_bridge.runtime_server import (
+                    discover_cadence_installations as discover_virt,
+                )
+            except Exception:
+                discover_virt = None
+        if discover_virt is not None:
+            try:
+                for inst in discover_virt():
+                    root_str = str(inst.get("root") or "").strip()
+                    if not root_str:
+                        continue
+                    p = Path(root_str)
+                    _add_virtuoso(p, str(inst.get("version") or p.name))
+            except Exception:
+                pass
+
     return {
         "python": sys.executable,
         "ads": ads_roots,
         "ansysem": ansys_roots,
+        "virtuoso": virtuoso_roots,
         "ads_installed": [x["root"] for x in ads_roots],
         "ansysem_installed": ansys_roots,
+        "virtuoso_installed": [x["root"] for x in virtuoso_roots],
         "ads_bridge_available": ads_bridge_ok,
         "ansysem_bridge_available": ansys_bridge_ok,
+        "virtuoso_bridge_available": virtuoso_bridge_ok,
     }
 
 
@@ -600,9 +840,10 @@ def connect_local_targets(
     python_executable: str | None = None,
     ads_roots: list[str] | None = None,
     ansysem_roots: list[str] | None = None,
+    virtuoso_roots: list[str] | None = None,
     verify: bool = True,
 ) -> dict[str, Any]:
-    """Register local ADS/AnsysEM bridge connections using structured ConnectionSpec.env."""
+    """Register local ADS, AnsysEM, and Virtuoso connections using structured ConnectionSpec.env."""
     info = discover_local_targets()
     py = python_executable or sys.executable
     utf8_flag = ("-X", "utf8") if sys.platform == "win32" else ()
@@ -613,8 +854,12 @@ def connect_local_targets(
     sel_ansys = [r.strip() for r in (ansysem_roots or []) if r and r.strip()] or (
         [info["ansysem_installed"][0]["root"]] if info["ansysem_installed"] else []
     )
+    sel_virtuoso = [r.strip() for r in (virtuoso_roots or []) if r and r.strip()] or (
+        [info["virtuoso_installed"][0]] if info["virtuoso_installed"] else []
+    )
     ads_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ads", [])}
     ansys_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ansysem", [])}
+    virt_meta_by_root = {_norm_root(x["root"]): x for x in info.get("virtuoso", [])}
 
     if (info["ads_bridge_available"] or ads_roots) and sel_ads:
         for root in sel_ads:
@@ -678,9 +923,43 @@ def connect_local_targets(
             registry.upsert(spec)
             registered_specs.append(spec)
 
+    if (info["virtuoso_bridge_available"] or virtuoso_roots) and sel_virtuoso:
+        for root in sel_virtuoso:
+            meta = virt_meta_by_root.get(_norm_root(root), {})
+            label = str(meta.get("name") or Path(root).name)
+            ver_slug = (
+                Path(root).name
+                if Path(root).name.lower().startswith("virtuoso")
+                else f"virtuoso-{Path(root).name}"
+            )
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix="local",
+                node_id="local",
+                vendor_eda="cadence-virtuoso",
+                default_suffix="virtuoso",
+                version_suffix=ver_slug,
+                install_root=root,
+                multi_in_call=len(sel_virtuoso) > 1,
+            )
+            spec = ConnectionSpec(
+                connection_id=cid,
+                eda="cadence-virtuoso",
+                kind="local",
+                command=(py, *utf8_flag, "-m", "virtuoso_agent_bridge", "runtime", "serve"),
+                env={"CDS_INST_DIR": root},
+                timeout_seconds=120.0,
+                node_id="local",
+                label=label,
+                version=label,
+                install_root=root,
+            )
+            registry.upsert(spec)
+            registered_specs.append(spec)
+
     if not registered_specs:
         raise ProvisionError(
-            "No local ADS/AEDT installation detected",
+            "No local ADS/AEDT/Virtuoso installation detected",
             error_code="no_local_eda",
             diagnostics={
                 "host": "localhost",
@@ -690,7 +969,9 @@ def connect_local_targets(
                     stage="local_discover",
                     host="localhost",
                     error_code="no_local_eda",
-                    summary="No local Keysight ADS or Ansys AEDT installation found",
+                    summary=(
+                        "No local Keysight ADS, Ansys AEDT, or Cadence Virtuoso installation found"
+                    ),
                 ),
             },
         )
@@ -715,6 +996,7 @@ def provision_ssh_host(
     extra_search_dirs: list[Path] | None = None,
     ads_roots: list[str] | None = None,
     ansysem_roots: list[str] | None = None,
+    virtuoso_roots: list[str] | None = None,
     remote_python: str | None = None,
     display: str | None = None,
 ) -> dict[str, Any]:
@@ -728,6 +1010,7 @@ def provision_ssh_host(
 
     explicit_ads = [r.strip() for r in (ads_roots or []) if r and r.strip()]
     explicit_ansys = [r.strip() for r in (ansysem_roots or []) if r and r.strip()]
+    explicit_virtuoso = [r.strip() for r in (virtuoso_roots or []) if r and r.strip()]
 
     ads_by_root = {item["root"]: item for item in (probe.get("ads") or [])}
     chosen_ads: list[dict[str, Any]] = []
@@ -759,9 +1042,36 @@ def provision_ssh_host(
     elif probe.get("ansysem"):
         chosen_ansys = [probe["ansysem"][0]]
 
-    if not chosen_ads and not chosen_ansys:
+    virt_by_root = {
+        item["root"]: item for item in (probe.get("virtuoso") or []) if item.get("root")
+    }
+    chosen_virtuoso: list[dict[str, Any]] = []
+    if explicit_virtuoso:
+        for root in explicit_virtuoso:
+            chosen_virtuoso.append(
+                virt_by_root.get(
+                    root,
+                    {"root": root, "name": Path(root).name},
+                )
+            )
+    elif probe.get("virtuoso"):
+        chosen_virtuoso = [probe["virtuoso"][0]]
+    elif probe.get("virtuoso_sessions"):
+        sess = probe["virtuoso_sessions"][0]
+        sess_root = str(sess.get("cds_inst_dir") or "").strip()
+        chosen_virtuoso = [
+            {
+                "root": sess_root,
+                "name": str(
+                    sess.get("virtuoso_version") or (Path(sess_root).name if sess_root else "")
+                )
+                or "Virtuoso",
+            }
+        ]
+
+    if not chosen_ads and not chosen_ansys and not chosen_virtuoso:
         raise ProvisionError(
-            f"No ADS/AEDT found on {host}",
+            f"No ADS/AEDT/Virtuoso found on {host}",
             error_code="no_eda_found",
             diagnostics={
                 "host": host,
@@ -771,7 +1081,9 @@ def provision_ssh_host(
                     stage="discover",
                     host=host,
                     error_code="no_eda_found",
-                    summary=f"Connected to {host} but found no ADS or AEDT install roots",
+                    summary=(
+                        f"Connected to {host} but found no ADS, AEDT, or Virtuoso install roots"
+                    ),
                     probed=probe,
                 ),
             },
@@ -889,6 +1201,54 @@ def provision_ssh_host(
                 label=ver_name,
                 version=ver_name,
                 install_root=str(ansys_info["root"]),
+                display=clean_display,
+            )
+            registry.upsert(spec)
+            registered_specs.append(spec)
+
+    if "virtuoso_agent_bridge" in bundle_meta["packages"]:
+        for idx, virt_info in enumerate(chosen_virtuoso):
+            virt_root = str(virt_info.get("root") or "").strip()
+            ver_name = str(
+                virt_info.get("name")
+                or (Path(virt_root).name if virt_root else f"virtuoso-{idx + 1}")
+            )
+            if virt_root:
+                rname = Path(virt_root).name
+                ver_slug = rname if rname.lower().startswith("virtuoso") else f"virtuoso-{rname}"
+            else:
+                ver_slug = f"virtuoso-{idx + 1}"
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix=prefix,
+                node_id=node_id,
+                vendor_eda="cadence-virtuoso",
+                default_suffix="virtuoso",
+                version_suffix=ver_slug,
+                install_root=virt_root,
+                multi_in_call=len(chosen_virtuoso) > 1,
+            )
+            env_map = {
+                "PYTHONNOUSERSITE": "1",
+                "PYTHONPATH": remote_lib,
+            }
+            if virt_root:
+                env_map["CDS_INST_DIR"] = virt_root
+            if clean_display:
+                env_map["DISPLAY"] = clean_display
+            spec = ConnectionSpec(
+                connection_id=cid,
+                eda="cadence-virtuoso",
+                kind="ssh",
+                host=host,
+                ssh_options=tuple(ssh_options),
+                timeout_seconds=180.0,
+                command=(remote_py, "-m", "virtuoso_agent_bridge", "runtime", "serve"),
+                env=env_map,
+                node_id=node_id,
+                label=ver_name,
+                version=ver_name,
+                install_root=virt_root or None,
                 display=clean_display,
             )
             registry.upsert(spec)

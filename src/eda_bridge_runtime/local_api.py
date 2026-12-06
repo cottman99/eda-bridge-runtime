@@ -480,6 +480,7 @@ class LocalAPIServer:
                                 outer.control.registry,
                                 ads_roots=list(body.get("ads_roots") or ()),
                                 ansysem_roots=list(body.get("ansysem_roots") or ()),
+                                virtuoso_roots=list(body.get("virtuoso_roots") or ()),
                                 verify=bool(body.get("verify", True)),
                             )
                         elif kind == "ssh":
@@ -495,6 +496,7 @@ class LocalAPIServer:
                                 connection_prefix=body.get("connection_prefix"),
                                 ads_roots=list(body.get("ads_roots") or ()),
                                 ansysem_roots=list(body.get("ansysem_roots") or ()),
+                                virtuoso_roots=list(body.get("virtuoso_roots") or ()),
                                 remote_python=body.get("remote_python"),
                                 display=body.get("display"),
                             )

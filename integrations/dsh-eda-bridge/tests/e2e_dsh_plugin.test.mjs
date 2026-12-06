@@ -832,3 +832,68 @@ test("mcp-resource:// capture & eda://live links chip seamlessly and @ trigger r
   const picked = src.onPick({ candidate: cands[0] });
   assert.equal(picked.insert.ref, mcpCapture);
 });
+
+test("Virtuoso, Maestro, and ViVA capsules parse cleanly and render parseEdaTag chips", async () => {
+  const { exportsObj } = await loadClientModule();
+  const { findNextUnchippedEdaLink, edaUserTextRule } = exportsObj;
+  const mock = createMockClientCtx();
+  exportsObj.apply(mock.ctx);
+  const Chip = mock.slots.get("conversation.user.text.node").component;
+
+  const cases = [
+    {
+      link: "[Virtuoso · ota_top/schematic (M0, M1) · #v9a3f10bc4d2](eda://c/v9a3f10bc4d2)",
+      uri: "eda://c/v9a3f10bc4d2",
+      id: "v9a3f10bc4d2",
+      tag: "Virtuoso",
+      rest: "ota_top/schematic (M0, M1) · #v9a3f10bc4d2",
+    },
+    {
+      link: "[Maestro@compute-01 · amp/maestro (tran_ac) · #m1a2b3](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fm1a2b3)",
+      uri: "eda://c/m1a2b3",
+      id: "m1a2b3",
+      tag: "Maestro@compute-01",
+      rest: "amp/maestro (tran_ac) · #m1a2b3",
+    },
+    {
+      link: "[ViVA@lab-host · tran_out (Vout)](eda://c/v1v2a3)",
+      uri: "eda://c/v1v2a3",
+      id: "v1v2a3",
+      tag: "ViVA@lab-host",
+      rest: "tran_out (Vout)",
+    },
+    {
+      link: "[ViVA · Live (local-virtuoso)](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Flocal-virtuoso)",
+      uri: "eda://live/local-virtuoso",
+      id: "local-virtuoso",
+      tag: "ViVA",
+      rest: "Live (local-virtuoso)",
+    },
+  ];
+
+  for (const item of cases) {
+    const hit = findNextUnchippedEdaLink({
+      phase: "plain",
+      draft: `Inspect ${item.link}`,
+      occurrences: [],
+      draftRev: 1,
+    });
+    assert.ok(hit, `Expected link match for ${item.link}`);
+    assert.equal(hit.uri, item.uri);
+    assert.equal(hit.id, item.id);
+
+    const matched = edaUserTextRule.match(`See ${item.link}`, 0);
+    assert.ok(matched, `Expected userText match for ${item.link}`);
+    assert.equal(matched.data.uri, item.uri);
+    assert.equal(matched.data.contextId, item.id);
+
+    const chip = Chip({ node: { data: matched.data } });
+    assert.equal(chip.props["data-eda-uri"], item.uri);
+    assert.equal(chip.children[0].children[0], item.tag);
+    assert.equal(chip.children[1].children[0], item.rest);
+  }
+
+  const unknownChip = Chip({ node: { data: { label: "CustomTool · Cell1", uri: "eda://c/abc123" } } });
+  assert.equal(unknownChip.children[0].children[0], "EDA");
+  assert.equal(unknownChip.children[1].children[0], "CustomTool · Cell1");
+});
