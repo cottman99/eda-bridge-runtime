@@ -128,8 +128,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a1`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a1`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · 18+10 原理图/符号右键、Layout L/XL/EXL Menu Builder、Maestro History/Results 钩子、`0o600` UDS IPC、Spectre/OCEAN |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.5.0a6`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.5.0a6`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a1`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a1`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
@@ -168,10 +168,10 @@ flowchart LR
 
 ```console
 # 1. 安装所需厂商 Bridge（加 --include-deps 让 eda-runtime 自动进入 PATH）
-pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
-# 和/或：
-pipx install --include-deps "ads-agent-bridge"
-pipx install --include-deps "ansysem-agent-bridge"
+pipx install --include-deps "ads-agent-bridge==0.6.0a1"
+pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
+# Cadence Virtuoso（Linux 宿主机；首次 PyPI Trusted Publishing 生效前请直接安装 GitHub Release wheel）：
+pipx install --include-deps "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
 virtuoso-agent setup --with-libmgr   # 和/或：ads-agent setup / ansysem-agent setup
@@ -183,13 +183,13 @@ eda-runtime doctor --probe
 
 ```text
 [OK] virtuoso-local local · virtuoso_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
-[OK] ads-local      local · ads_agent_bridge · eda-bridge.protocol/v2 (13 ops)
-[OK] hfss-local     local · ansysem_agent_bridge · eda-bridge.protocol/v2 (13 ops)
+[OK] ads-local      local · ads_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
+[OK] hfss-local     local · ansysem_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
 ```
 
 ### 场景 B — Windows / macOS / Linux 主控笔记本 + 远程 Linux EDA 服务器（SSH）
 
-1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "virtuoso-agent-bridge==0.6.0a1"`、`ads-agent-bridge` 和/或 `ansysem-agent-bridge`）并执行 `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`。
+1. **在远程 Linux EDA 服务器上**：安装对应 Bridge（`pipx install "ads-agent-bridge==0.6.0a1"`、`pipx install "ansysem-agent-bridge==0.6.0a1"` 和/或 `virtuoso-agent-bridge` [GitHub Release `v0.6.0a1` wheel](https://github.com/cottman99/virtuoso-agent-bridge/releases/tag/v0.6.0a1)）并执行 `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`。
 2. **在本地主控电脑（Windows / macOS / Linux）上**：安装 `eda-bridge-runtime==0.6.0a1`，一条命令通过免密 SSH 自动推送纯标准库 Worker Kernel 并注册连接：
 
 ```console
