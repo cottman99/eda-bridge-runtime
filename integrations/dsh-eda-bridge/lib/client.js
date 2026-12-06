@@ -45,12 +45,12 @@
 
       function parseEdaTag(label) {
         const first = String(label || "").split("·")[0].trim();
-        return /^(ADS|DDS|HFSS|AEDT)/i.test(first) ? first : "EDA";
+        return /^(ADS|DDS|HFSS|AEDT|Virtuoso|Maestro|ViVA)/i.test(first) ? first : "EDA";
       }
 
       function stripEdaTag(label) {
         const parts = String(label || "").split("·").map((s) => s.trim()).filter(Boolean);
-        if (parts.length > 1 && /^(ADS|DDS|HFSS|AEDT)/i.test(parts[0])) {
+        if (parts.length > 1 && /^(ADS|DDS|HFSS|AEDT|Virtuoso|Maestro|ViVA)/i.test(parts[0])) {
           return parts.slice(1).join(" · ");
         }
         return String(label || "");

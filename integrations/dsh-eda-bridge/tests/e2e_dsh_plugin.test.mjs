@@ -832,3 +832,164 @@ test("mcp-resource:// capture & eda://live links chip seamlessly and @ trigger r
   const picked = src.onPick({ candidate: cands[0] });
   assert.equal(picked.insert.ref, mcpCapture);
 });
+
+test("Virtuoso, Maestro, and ViVA capsules parse cleanly and render parseEdaTag chips", async () => {
+  const { exportsObj } = await loadClientModule();
+  const { findNextUnchippedEdaLink, edaUserTextRule } = exportsObj;
+  const mock = createMockClientCtx();
+  exportsObj.apply(mock.ctx);
+  const Chip = mock.slots.get("conversation.user.text.node").component;
+
+  const cases = [
+    {
+      link: "[Virtuoso · ota_top/schematic (M0, M1) · #v9a3f10bc4d2](eda://c/v9a3f10bc4d2)",
+      uri: "eda://c/v9a3f10bc4d2",
+      id: "v9a3f10bc4d2",
+      tag: "Virtuoso",
+      rest: "ota_top/schematic (M0, M1) · #v9a3f10bc4d2",
+    },
+    {
+      link: "[Maestro@compute-01 · amp/maestro (tran_ac) · #m1a2b3](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fm1a2b3)",
+      uri: "eda://c/m1a2b3",
+      id: "m1a2b3",
+      tag: "Maestro@compute-01",
+      rest: "amp/maestro (tran_ac) · #m1a2b3",
+    },
+    {
+      link: "[ViVA@lab-host · tran_out (Vout)](eda://c/v1v2a3)",
+      uri: "eda://c/v1v2a3",
+      id: "v1v2a3",
+      tag: "ViVA@lab-host",
+      rest: "tran_out (Vout)",
+    },
+    {
+      link: "[ViVA · Live (local-virtuoso)](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Flive%2Flocal-virtuoso)",
+      uri: "eda://live/local-virtuoso",
+      id: "local-virtuoso",
+      tag: "ViVA",
+      rest: "Live (local-virtuoso)",
+    },
+  ];
+
+  for (const item of cases) {
+    const hit = findNextUnchippedEdaLink({
+      phase: "plain",
+      draft: `Inspect ${item.link}`,
+      occurrences: [],
+      draftRev: 1,
+    });
+    assert.ok(hit, `Expected link match for ${item.link}`);
+    assert.equal(hit.uri, item.uri);
+    assert.equal(hit.id, item.id);
+
+    const matched = edaUserTextRule.match(`See ${item.link}`, 0);
+    assert.ok(matched, `Expected userText match for ${item.link}`);
+    assert.equal(matched.data.uri, item.uri);
+    assert.equal(matched.data.contextId, item.id);
+
+    const chip = Chip({ node: { data: matched.data } });
+    assert.equal(chip.props["data-eda-uri"], item.uri);
+    assert.equal(chip.children[0].children[0], item.tag);
+    assert.equal(chip.children[1].children[0], item.rest);
+  }
+
+  const unknownChip = Chip({ node: { data: { label: "CustomTool · Cell1", uri: "eda://c/abc123" } } });
+  assert.equal(unknownChip.children[0].children[0], "EDA");
+  assert.equal(unknownChip.children[1].children[0], "CustomTool · Cell1");
+});
+
+test("lib/index.js self-heals by respawning a dead managed runtime on tool call and /api/eda-bridge/info", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "dsh-eda-respawn-"));
+  const pkgDir = path.join(tmpDir, "eda_bridge_runtime");
+  await fs.mkdir(pkgDir, { recursive: true });
+  const spawnCountPath = path.join(tmpDir, "spawns.txt");
+  await fs.writeFile(path.join(pkgDir, "__init__.py"), "", "utf8");
+  await fs.writeFile(
+    path.join(pkgDir, "cli.py"),
+    [
+      "import json, os, threading",
+      "from http.server import BaseHTTPRequestHandler, HTTPServer",
+      `with open(${JSON.stringify(spawnCountPath)}, 'a', encoding='utf-8') as f: f.write(f'{os.getpid()}\\n')`,
+      "TOOLS = [{'name': n, 'description': n, 'inputSchema': {'type': 'object', 'properties': {}}} for n in ['eda.context', 'eda.docs', 'eda.inspect', 'eda.run', 'eda.job']]",
+      "class H(BaseHTTPRequestHandler):",
+      "    def log_message(self, *a): pass",
+      "    def do_GET(self):",
+      "        if self.path == '/die':",
+      "            self.send_response(200); self.end_headers(); self.wfile.write(b'bye')",
+      "            threading.Timer(0.02, lambda: os._exit(1)).start(); return",
+      "        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()",
+      "        self.wfile.write(json.dumps({'ok': True, 'version': '0.6.0a1', 'pid': os.getpid()}).encode())",
+      "    def do_POST(self):",
+      "        req = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode())",
+      "        m = req['method']",
+      "        if m == 'tools/list': res = {'tools': TOOLS}",
+      "        elif m == 'tools/call': res = {'content': [{'type': 'text', 'text': f'pid:{os.getpid()}'}], 'structuredContent': {'pid': os.getpid()}}",
+      "        else: res = {'protocolVersion': '2025-11-25'}",
+      "        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()",
+      "        self.wfile.write(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': res}).encode())",
+      "srv = HTTPServer(('127.0.0.1', 0), H)",
+      "port = srv.server_address[1]",
+      "print(json.dumps({'api_url': f'http://127.0.0.1:{port}', 'token': f'tok-{os.getpid()}', 'version': '0.6.0a1'}), flush=True)",
+      "srv.serve_forever()",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const disposers = [];
+  const registeredTools = new Map();
+  const webRoutes = new Map();
+  const ctx = {
+    effect(fn) {
+      const dispose = fn();
+      if (typeof dispose === "function") disposers.push(dispose);
+    },
+    tools: { register(def) { registeredTools.set(def.name, def); return () => registeredTools.delete(def.name); } },
+    webServer: { register(route) { webRoutes.set(route.path, route); return () => webRoutes.delete(route.path); } },
+    inject(deps, cb) { if (deps.every((d) => ctx[d])) cb(ctx); },
+  };
+
+  let url2 = null;
+  try {
+    await applyServerPlugin(ctx, {
+      serverStatePath: path.join(tmpDir, "missing-server.json"),
+      runtimeHome: tmpDir,
+      pythonPath: tmpDir,
+      autoInjectContext: false,
+      respawnCooldownMs: 100,
+    });
+    const getInfo = async () => {
+      let raw = "";
+      await webRoutes.get("/api/eda-bridge/info").handler({}, { writeHead() {}, end(b) { raw = b; } });
+      return JSON.parse(raw);
+    };
+    const info1 = await getInfo();
+    const res1 = await registeredTools.get("eda_inspect").execute({ code: "1+1" });
+    const pid1 = res1.structuredContent.pid;
+    assert.ok(pid1 > 0);
+
+    // Crash the managed runtime child mid-session
+    await fetch(`${info1.url}/die`).catch(() => {});
+    await new Promise((r) => setTimeout(r, 200));
+
+    // Next tool call MUST transparently respawn a new runtime and succeed on the same call
+    const res2 = await registeredTools.get("eda_inspect").execute({ code: "2+2" });
+    const pid2 = res2.structuredContent.pid;
+    assert.ok(pid2 > 0 && pid2 !== pid1, `Expected respawned PID != ${pid1}, got ${pid2}`);
+
+    const info2 = await getInfo();
+    url2 = info2.url;
+    assert.notEqual(info2.url, info1.url);
+    assert.equal(info2.token, `tok-${pid2}`);
+
+    const pids = (await fs.readFile(spawnCountPath, "utf8")).trim().split(/\r?\n/);
+    assert.equal(pids.length, 2);
+  } finally {
+    for (const d of disposers) d();
+    if (url2) {
+      await new Promise((r) => setTimeout(r, 250));
+      const alive = await fetch(`${url2}/v1/health`).then((r) => r.ok).catch(() => false);
+      assert.equal(alive, false, "Expected respawned eda-runtime child to stop on dispose");
+    }
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

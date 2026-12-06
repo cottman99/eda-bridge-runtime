@@ -29,7 +29,7 @@ FIXTURES = json.loads(
 
 
 def test_golden_contract_version_matches_package() -> None:
-    assert FIXTURES["contract_version"] == __version__ == "0.5.0a6"
+    assert FIXTURES["contract_version"] == __version__ == "0.6.0a1"
 
 
 def test_golden_handshake_roundtrip() -> None:

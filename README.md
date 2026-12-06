@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>Click <em>Copy for AI</em> inside Keysight ADS or Ansys HFSS. Paste one short <code>eda://c/…</code> link into any AI agent. Operate directly on your active workspace—reversible in-place, with isolation strictly on your terms.</strong>
+  <strong>Click <em>Copy for AI</em> inside Keysight ADS, Ansys HFSS, or Cadence Virtuoso. Paste one short <code>eda://c/…</code> link into any AI agent. Operate directly on your active workspace—reversible in-place, with isolation strictly on your terms.</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="Mixing local Keysight ADS and remote SSH Ansys HFSS as native inline chips in one AI prompt" width="820">
 </p>
 
-**EDA Bridge Runtime (`v0.5.0a6`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS** and **Ansys Electronics Desktop (AEDT)** on **Windows and Linux** EDA hosts.
+**EDA Bridge Runtime (`v0.6.0a1`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, and **Cadence Virtuoso / Maestro / ViVA / Spectre** on **Windows and Linux** EDA hosts.
 
 No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typing **`@`** directly in chat to pick live sessions and recent captures—while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
 
@@ -30,14 +30,14 @@ No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typ
 
 ```mermaid
 flowchart LR
-    A["1. Select in ADS or HFSS\nRight-click: Copy for AI (<=50 ms)"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste or @ in Any AI Client\nNative cards / chips / @ pickers across 11 clients"]
+    A["1. Select in ADS, HFSS, or Virtuoso\nRight-click: Copy for AI (<=50 ms)"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste or @ in Any AI Client\nNative cards / chips / @ pickers across 11 clients"]
     B -->|"5 MCP Tools + openai/mentions\nMCP Resources (eda://c/{id}, eda://live/{conn})"| C["3. Protocol v2 Dual-Lane Runtime\nFast Lane (docs/ctx/jobs) + Exec Lane"]
     C --> D["Read-Only Inspect\nDirect Live Edit (Undo/Branch)\nZero-Copy Background or Opt-In Copy-Solve"]
 ```
 
 | Step | What You Do | What Happens Under the Hood |
 | :--- | :--- | :--- |
-| **1. Capture** | Select objects or a tree branch in ADS or AEDT and click **`Copy for AI`** | Mints a 6-char ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` with a fallback-preserving companion HTML span, and pushes `notifications/resources/list_changed` |
+| **1. Capture** | Select objects or a tree branch in ADS, AEDT, or Virtuoso and click **`Copy for AI`** | Mints a compact ID, persists `eda.context-ref/v1` locally (`<= 50 ms`, zero cold SDK import), copies `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` with a fallback-preserving companion HTML span, and pushes `notifications/resources/list_changed` |
 | **2. Compose** | Paste links anywhere—or type **`@`** to pick live sessions (`eda://live/…`) & recent captures | **Codex App & VS Code**: both **`@` → `EDA Bridge Runtime`** AND **`Ctrl+V` paste** insert clickable `resourceMention` cards (zero plugin); **DeepSeek Harness**: one-step **`@`** AND **`Ctrl+V` paste** collapse into blue inline chips; **Claude / Gemini / OpenCode / VS Code Chat** discover live **MCP Resources** |
 | **3. Execute** | Ask the agent to check docs, inspect parameters, tweak live, or run EM/circuit sweeps | Read-only `eda.inspect`, default direct `eda.run(mode="live")` (single `Ctrl+Z` / `Undo`, never auto-saves), zero-copy `mode="background"` in-place solve, or opt-in bounded `mode="copy_solve"` |
 
@@ -60,7 +60,7 @@ flowchart LR
 
 | Where You Copy / How You Pick | Appearance in Codex | Works for AI? |
 | :--- | :--- | :---: |
-| **Local** ADS / HFSS `Copy for AI` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
+| **Local** ADS / HFSS / Virtuoso `Copy for AI` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
 | **`/ui` web console** `COPY` / `COPY LIVE` → `Ctrl+V` *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
 | **Remote SSH host** + local `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
 | **Type `@` → `EDA Bridge Runtime` → pick the top item** *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
@@ -79,7 +79,7 @@ flowchart LR
  │       │         │          └─ Selected object(s), port(s), or tree branch (omitted at design level)
  │       │         └─ Active design or cellview name
  │       └─ Remote SSH host alias (omitted for local workstation captures)
- └─ EDA tool badge: ADS | HFSS | HFSS 3D | AEDT
+ └─ EDA tool badge: ADS | HFSS | HFSS 3D | AEDT | Virtuoso | Maestro | ViVA
 ```
 
 | What You See in Chat or `@` | Meaning | What the Agent Reads Under the Hood |
@@ -114,15 +114,20 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 | :---: | :---: |
 | ![Native Ansys 2026 R1 3D HFSS isometric view of a 28 GHz inset-fed patch antenna on Rogers RT/duroid 5880](docs/assets/readme/ansys-native-3d-hfss.png) | ![Native Ansys 2026 R1 HFSS return loss plot showing -19.3 dB resonance near 28.9 GHz](docs/assets/readme/ansys-native-s-parameters.png) |
 
+| Cadence Virtuoso Studio IC25.1 — Schematic Right-Click (`Copy for AI`) | Cadence Virtuoso Studio IC25.1 — Library Manager (`EDA Agent` + Right-Click) |
+| :---: | :---: |
+| ![Native Cadence Virtuoso Studio IC25.1 Schematic Editor with EDA Agent menu and multi-select right-click Copy for AI Ctrl+Shift+C](docs/assets/readme/virtuoso-native-schematic-rightclick.png) | ![Native Cadence Virtuoso Studio IC25.1 Library Manager with EDA Agent banner menu and right-click Copy for AI](docs/assets/readme/virtuoso-native-libmgr-rightclick.png) |
+
 ---
 
 ## Ecosystem & Verified Harness Support Matrix
 
-### Companion Vendor Bridges (Protocol v2 — `v0.5.0a6`)
+### Companion Vendor Bridges (Protocol v2 — `v0.6.0a1`)
 
 | Package | Role | Supported Platforms & Capabilities |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.5.0a6`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, SSH Worker Kernel provisioner, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a1`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
+| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a1`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · 18+10 Schematic/Symbol popups, Layout L/XL/EXL Menu Builder, Maestro History/Results hooks, 0o600 UDS IPC, Spectre/OCEAN |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.5.0a6`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.5.0a6`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
 
@@ -130,7 +135,7 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 
 Each harness below was audited directly against its installed client bundle/binary and live MCP protocol support:
 
-| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.5.0a6`) | Recommended `EDA_COPY_LINK_FORMAT` |
+| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.6.0a1`) | Recommended `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ✅ **Clickable card** from local copy, `/ui` `COPY`, or `--mirror-remote-clipboard`; plain text over RDP/VNC still resolves cleanly via `eda.context` | `mcp-resource` *(default)* |
 | **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ✅ **Native card** from local copy, `/ui` `COPY`, or `--mirror-remote-clipboard`; plain text over RDP/VNC resolves via `eda.context` | `mcp-resource` *(default)* |
@@ -159,16 +164,17 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 
 ## 3-Minute Quick Start
 
-### Option A — Local Workstation (AI Client + ADS / AEDT on the Same PC)
+### Option A — Local Workstation (AI Client + ADS / AEDT / Virtuoso on the Same PC)
 
 ```console
 # 1. Install the vendor bridge(s) with --include-deps so eda-runtime is on PATH
-pipx install --include-deps "ads-agent-bridge==0.5.0a6"
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
 # and/or:
-pipx install --include-deps "ansysem-agent-bridge==0.5.0a6"
+pipx install --include-deps "ads-agent-bridge"
+pipx install --include-deps "ansysem-agent-bridge"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
-ads-agent setup          # and/or: ansysem-agent setup
+virtuoso-agent setup --with-libmgr   # and/or: ads-agent setup / ansysem-agent setup
 eda-runtime connect --local
 eda-runtime doctor --probe
 ```
@@ -176,18 +182,19 @@ eda-runtime doctor --probe
 Expected green check from `eda-runtime doctor --probe`:
 
 ```text
-[OK] ads-local     local · ads_agent_bridge 0.5.0a6 · eda-bridge.protocol/v2 (13 ops)
-[OK] hfss-local    local · ansysem_agent_bridge 0.5.0a6 · eda-bridge.protocol/v2 (13 ops)
+[OK] virtuoso-local local · virtuoso_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
+[OK] ads-local      local · ads_agent_bridge · eda-bridge.protocol/v2 (13 ops)
+[OK] hfss-local     local · ansysem_agent_bridge · eda-bridge.protocol/v2 (13 ops)
 ```
 
 ### Option B — Windows / macOS / Linux Controller + Remote Linux EDA Server (SSH)
 
-1. **On the remote Linux EDA server**: install the bridge (`pipx install "ads-agent-bridge==0.5.0a6"` and/or `pipx install "ansysem-agent-bridge==0.5.0a6"`) and run `ads-agent setup` / `ansysem-agent setup`.
-2. **On your laptop (Windows, macOS, or Linux)**: install `eda-bridge-runtime==0.5.0a6` and provision the self-contained Worker Kernel over passwordless SSH in one command:
+1. **On the remote Linux EDA server**: install the bridge (`pipx install "virtuoso-agent-bridge==0.6.0a1"`, `ads-agent-bridge`, and/or `ansysem-agent-bridge`) and run `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`.
+2. **On your laptop (Windows, macOS, or Linux)**: install `eda-bridge-runtime==0.6.0a1` and provision the self-contained Worker Kernel over passwordless SSH in one command:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.5.0a6"
-eda-runtime connect --ssh user@eda-host --display :10
+python -m pip install "eda-bridge-runtime==0.6.0a1"
+eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 
 # Optional: start loopback /ui console, Streamable HTTP /mcp,
@@ -220,7 +227,7 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 | :--- | :--- | :--- |
 | **Tool** | `eda.context` | Read-only resolution of `eda://c/<id>`, `eda://live/<conn>`, `mcp-resource://…`, and `@server:eda://…` refs; powers native Codex `openai/mentions` `@` search (`query`), recent captures (`recent`), connections (`connections`), and optional live design manifests. |
 | **Tool** | `eda.docs` | Local version-matched vendor documentation (`query`, `get`, `status`) and AST Python SDK signature lookup (`symbol`); private docs never leave the EDA host. |
-| **Tool** | `eda.inspect` | Strictly read-only official ADS/AEDT Python execution against the bound live session (zero disk writes, zero undo entries). |
+| **Tool** | `eda.inspect` | Strictly read-only official ADS/AEDT Python or Virtuoso SKILL execution against the bound live session (zero disk writes, zero undo entries). |
 | **Tool** | `eda.run` | `mode="live"` (default, alias `"live_patch"`: direct GUI edit via native undo or `branch_name`, never auto-saves), `mode="background"` (detached zero-copy in-place solve returning `job_id`), or opt-in `mode="copy_solve"` (bounded isolated copy under `<agent_home>/isolated_runs/`). |
 | **Tool** | `eda.job` | Durable lifecycle control: `status`, `wait`, `cancel` (reaps isolated solver PID tree), and `rollback` (by `patch_id`). |
 | **Resources** | `eda://c/{id}`, `eda://live/{connection}`, `eda://recent`, `eda://connections` | Standard MCP `resources/list`, `resources/templates/list`, `resources/read`, plus live `notifications/resources/list_changed` push on new local captures. |
@@ -286,9 +293,9 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 
 <details>
 <summary><strong>4. How do I upgrade from <code>v0.3.0a1</code> / <code>v0.4.0a1</code>?</strong></summary>
-<p>Upgrade to <code>0.5.0a6</code> (Protocol v2) and re-run <code>ads-agent addon install</code> and/or <code>ansysem-agent context-addin install</code>—both installers automatically prune legacy popover files and old extra toolbar buttons. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
+<p>Upgrade to <code>0.6.0a1</code> (Protocol v2) and re-run <code>virtuoso-agent setup --with-libmgr</code>, <code>ads-agent addon install</code>, and/or <code>ansysem-agent context-addin install</code>—installers automatically prune legacy files. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
 </details>
 
 - **Contracts & Schemas**: [Protocol v2 Contract](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)
 - **Integrations**: [DeepSeek Harness Plugin (`integrations/dsh-eda-bridge/`)](integrations/dsh-eda-bridge/) · [Codex Plugin (`plugins/eda-bridge-runtime/`)](plugins/eda-bridge-runtime/)
-- **Companion Bridges & History**: [ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) · [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) · [Acceptance Notes](docs/ACCEPTANCE.md) · [Changelog](CHANGELOG.md)
+- **Companion Bridges & History**: [Virtuoso Agent Bridge](https://github.com/cottman99/virtuoso-agent-bridge) · [ADS Agent Bridge](https://github.com/cottman99/ads-agent-bridge) · [AnsysEM Agent Bridge](https://github.com/cottman99/ansysem-agent-bridge) · [Acceptance Notes](docs/ACCEPTANCE.md) · [Changelog](CHANGELOG.md)

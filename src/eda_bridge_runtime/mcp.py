@@ -20,7 +20,7 @@ MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-2
 MCP_SERVER_INFO: dict[str, str] = {"name": "eda-bridge-runtime", "version": __version__}
 OPENAI_MENTIONS_CAPABILITY: dict[str, str] = {
     "searchTool": "eda.context",
-    "searchHint": "Search live ADS / AnsysEM sessions & captures",
+    "searchHint": "Search live ADS / AnsysEM / Virtuoso sessions & captures",
 }
 
 _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
@@ -317,6 +317,11 @@ _PROMPT_DEFS: dict[str, dict[str, Any]] = {
         "name": "ansysem-minimal",
         "description": "Minimal operational guardrails for Ansys Electronics Desktop (AEDT).",
         "file": "ansysem-minimal.md",
+    },
+    "virtuoso-minimal": {
+        "name": "virtuoso-minimal",
+        "description": "Minimal operational guardrails for Cadence Virtuoso / Maestro.",
+        "file": "virtuoso-minimal.md",
     },
 }
 

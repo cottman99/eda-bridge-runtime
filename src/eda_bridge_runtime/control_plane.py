@@ -31,10 +31,40 @@ from .transport import Transport
 
 TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled", "rolled_back"})
 LIVE_SESSION_SCHEMA = "eda.live-session/v1"
+_RAW_EDA_DISPLAY_PREFIX: dict[str, str] = {
+    "maestro": "Maestro",
+    "adexl": "Maestro",
+    "ade-xl": "Maestro",
+    "ade-explorer": "Maestro",
+    "ade-assembler": "Maestro",
+    "viva": "ViVA",
+    "virtuoso": "Virtuoso",
+    "cadence-virtuoso": "Virtuoso",
+    "ic": "Virtuoso",
+    "virtuoso-ic": "Virtuoso",
+}
+_VIRTUOSO_FAMILY: frozenset[str] = frozenset(
+    {
+        "virtuoso",
+        "cadence-virtuoso",
+        "cadence_virtuoso",
+        "cadence virtuoso",
+        "virtuoso-ic",
+        "ic",
+        "maestro",
+        "adexl",
+        "ade-xl",
+        "ade-assembler",
+        "ade-explorer",
+        "viva",
+        "spectre",
+        "ocean",
+    }
+)
 
 
 def _default_local_bridge_context_dirs() -> tuple[Path, ...]:
-    """Return local ADS and AnsysEM context drop directories for zero-RPC live ingestion."""
+    """Return local ADS, AnsysEM, and Virtuoso context drop dirs for zero-RPC ingestion."""
     dirs: list[Path] = []
     ads_data = os.environ.get("ADS_AGENT_DATA_DIR", "").strip()
     if ads_data:
@@ -48,20 +78,32 @@ def _default_local_bridge_context_dirs() -> tuple[Path, ...]:
     dirs.append(
         (Path(aedt_home).expanduser() if aedt_home else Path.home() / ".ansysem-agent") / "contexts"
     )
+
+    virt_data = os.environ.get("VIRTUOSO_AGENT_DATA_DIR", "").strip()
+    if virt_data:
+        dirs.append(Path(virt_data).expanduser() / "contexts")
+    else:
+        virt_home = os.environ.get("VIRTUOSO_AGENT_HOME", "").strip()
+        virt_root = Path(virt_home).expanduser() if virt_home else Path.home() / ".virtuoso-agent"
+        dirs.append(virt_root / "contexts")
     return tuple(dirs)
 
 
 def _eda_display_prefix(eda: str, *, host: str | None = None) -> str:
-    short = normalize_eda_name(eda) or str(eda or "EDA").strip()
-    mapping = {
-        "ads": "ADS",
-        "dds": "DDS",
-        "hfss": "HFSS",
-        "hfss3dlayout": "HFSS 3D",
-        "aedt": "AEDT",
-        "ansysem": "AnsysEM",
-    }
-    head = mapping.get(short.lower(), short.upper() if short else "EDA")
+    raw = str(eda or "").strip().lower()
+    head = _RAW_EDA_DISPLAY_PREFIX.get(raw)
+    if head is None:
+        short = normalize_eda_name(eda) or str(eda or "EDA").strip()
+        mapping = {
+            "ads": "ADS",
+            "dds": "DDS",
+            "hfss": "HFSS",
+            "hfss3dlayout": "HFSS 3D",
+            "aedt": "AEDT",
+            "ansysem": "AnsysEM",
+            "virtuoso": "Virtuoso",
+        }
+        head = mapping.get(short.lower(), short.upper() if short else "EDA")
     if host and str(host).strip():
         short_host = str(host).strip().split("@")[-1].split(".")[0]
         if short_host:
@@ -236,19 +278,28 @@ class ControlPlane:
     # ------------------------------------------------------------------
 
     def _infer_local_connection_id(self, eda: str) -> str | None:
+        raw_eda = str(eda or "").strip().lower()
         short = normalize_eda_name(eda)
         local_specs = [spec for spec in self.registry.list() if spec.kind == "local"]
         for spec in local_specs:
+            spec_raw = str(spec.eda or "").strip().lower()
             spec_short = normalize_eda_name(spec.eda)
-            if spec_short == short or (
-                short in {"hfss", "hfss3dlayout", "aedt"}
-                and spec_short in {"ansysem", "aedt", "hfss"}
+            if (
+                spec_short == short
+                or (
+                    short in {"hfss", "hfss3dlayout", "aedt"}
+                    and spec_short in {"ansysem", "aedt", "hfss"}
+                )
+                or (
+                    (short in _VIRTUOSO_FAMILY or raw_eda in _VIRTUOSO_FAMILY)
+                    and (spec_short in _VIRTUOSO_FAMILY or spec_raw in _VIRTUOSO_FAMILY)
+                )
             ):
                 return spec.connection_id
         return None
 
     def _ingest_local_context_dirs(self, *, max_per_dir: int = 25) -> int:
-        """Ingest newly written local ADS/AnsysEM context JSON files with O(1) stat gating."""
+        """Ingest newly written local ADS, AnsysEM, and Virtuoso JSONs with O(1) stat gating."""
         if not self._local_context_dirs:
             return 0
         ingested = 0

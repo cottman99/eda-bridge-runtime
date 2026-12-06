@@ -319,6 +319,7 @@ def test_mcp_initialize_tools_resources_and_all_five_tools(tmp_path: Path) -> No
         assert sorted(p["name"] for p in plist["result"]["prompts"]) == [
             "ads-minimal",
             "ansysem-minimal",
+            "virtuoso-minimal",
         ]
         pget = handler.handle(
             {"jsonrpc": "2.0", "id": 15, "method": "prompts/get", "params": {"name": "ads-minimal"}}

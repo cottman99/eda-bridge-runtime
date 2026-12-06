@@ -1,6 +1,6 @@
 {
   "name": "eda-bridge-runtime",
-  "version": "0.5.0-alpha.6",
+  "version": "0.6.0-alpha.1",
   "description": "Stable local and SSH execution runtime for EDA agent bridges",
   "author": {
     "name": "Pengfei Li",
