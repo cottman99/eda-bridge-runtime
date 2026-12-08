@@ -25,6 +25,13 @@ OPENAI_MENTIONS_CAPABILITY: dict[str, str] = {
 
 _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
+SERVER_INSTRUCTIONS = (
+    "The person stays in the loop. Resolve pasted eda:// references first, work only on "
+    "what they pointed at, and never save their open workspace on your own: a step that "
+    "writes it to disk returns status 'needs_approval' until you ask them and call again "
+    "with save_approved=true. Offer mode='copy_solve' when they want their files untouched."
+)
+
 
 def _obj_schema(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
     return {
@@ -191,7 +198,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "Execute an EDA Python program directly on the currently open workspace "
             "(mode='live', default; alias 'live_patch'), run a long simulation in the background "
             "in-place without cloning the workspace (mode='background'), or explicitly clone an "
-            "isolated sandbox copy for parallel/destructive experiments (mode='copy_solve')."
+            "isolated sandbox copy for parallel/destructive experiments (mode='copy_solve'). "
+            "A step that writes the person's open workspace to disk (mode='background', or live "
+            "code that saves or solves in place) needs save_approved=true: ask the person first."
         ),
         "inputSchema": _obj_schema(
             {
@@ -244,6 +253,14 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 86400,
+                },
+                "save_approved": {
+                    "type": "boolean",
+                    "description": (
+                        "Set true only after the person agreed, in this conversation, that this "
+                        "step may save their open workspace. Without it, such a step returns "
+                        "status 'needs_approval' and nothing runs."
+                    ),
                 },
             },
             ("code",),
@@ -371,6 +388,7 @@ class MCPHandler:
                         },
                     },
                     "serverInfo": MCP_SERVER_INFO,
+                    "instructions": SERVER_INSTRUCTIONS,
                 },
             )
 
@@ -588,6 +606,7 @@ class MCPHandler:
                     branch_name=args.get("branch_name"),
                     max_runtime_seconds=args.get("max_runtime_seconds"),
                     stall_timeout_seconds=args.get("stall_timeout_seconds"),
+                    save_approved=args.get("save_approved") is True,
                 )
             elif name == "eda.job":
                 data = self.control.job(

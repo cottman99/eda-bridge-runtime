@@ -18,7 +18,7 @@ Use the 5 unified MCP tools and MCP Resources for EDA inspection, documentation 
 3. **`eda.inspect(code, ref?, connection?, target?, timeout_seconds?)`**
    - Execute read-only official Python against the resolved live session/design without mutating state.
 
-4. **`eda.run(code, mode?, ref?, connection?, target?, validate_code?, branch_name?, max_runtime_seconds?, stall_timeout_seconds?)`**
+4. **`eda.run(code, mode?, ref?, connection?, target?, validate_code?, branch_name?, max_runtime_seconds?, stall_timeout_seconds?, save_approved?)`**
    - `mode="live"` (default; alias `"live_patch"`): directly operate on the currently open workspace/design (open windows, edit parameters/geometry, or run quick in-place simulations with ADS single-`Ctrl+Z` / HFSS native `Undo`, or same-workspace `branch_name` cell/design cloning without copying the whole workspace).
    - `mode="background"`: detached background simulation directly on the current workspace (writes artifacts to a separate run folder without cloning the whole workspace).
    - `mode="copy_solve"`: explicit opt-in isolated sandbox copy for parallel sweeps or destructive experiments only.
@@ -31,3 +31,4 @@ Use the 5 unified MCP tools and MCP Resources for EDA inspection, documentation 
 - Never guess design geometry, cellview names, netlists, or simulation metrics: verify via `eda.context` and `eda.inspect`.
 - Route operations using resolved `eda://c/<id>` context references or explicit `connection` IDs; preserve user-owned GUI sessions.
 - Report `rollback_mode`, `rollback_scope`, and any `rollback_warning` honestly after `live_patch`.
+- Ask before saving: a step that writes the person's open workspace to disk (`mode="background"`, or live code that saves or solves in place) returns `needs_approval`. Say what will be saved, wait for their yes, then call again with `save_approved=true`. Offer `mode="copy_solve"` when they want their files untouched.
