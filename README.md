@@ -162,16 +162,16 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 
 ---
 
-## 3-Minute Quick Start
+## Quick Start
 
 ### Option A — Local Workstation (AI Client + ADS / AEDT / Virtuoso on the Same PC)
 
 ```console
-# 1. Install the vendor bridge(s) with --include-deps so eda-runtime is on PATH
+# 1. Pick one bridge; --include-deps exposes the eda-runtime command
 pipx install --include-deps "ads-agent-bridge==0.6.0a1"
 pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
-# Cadence Virtuoso (Linux host; install v0.6.0a1 wheel from GitHub Releases until PyPI Trusted Publishing is enabled):
-pipx install --include-deps "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
+# Cadence Virtuoso (Linux host):
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
 virtuoso-agent setup --with-libmgr   # and/or: ads-agent setup / ansysem-agent setup
@@ -179,28 +179,26 @@ eda-runtime connect --local
 eda-runtime doctor --probe
 ```
 
-Expected green check from `eda-runtime doctor --probe`:
-
-```text
-[OK] virtuoso-local local · virtuoso_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
-[OK] ads-local      local · ads_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
-[OK] hfss-local     local · ansysem_agent_bridge 0.6.0a1 · eda-bridge.protocol/v2 (13 ops)
-```
+To use multiple bridges from one Runtime, install them into the same Python virtual environment.
 
 ### Option B — Windows / macOS / Linux Controller + Remote Linux EDA Server (SSH)
 
-1. **On the remote Linux EDA server**: install the bridge (`pipx install "ads-agent-bridge==0.6.0a1"`, `pipx install "ansysem-agent-bridge==0.6.0a1"`, and/or the `virtuoso-agent-bridge` [GitHub Release `v0.6.0a1` wheel](https://github.com/cottman99/virtuoso-agent-bridge/releases/tag/v0.6.0a1)) and run `virtuoso-agent setup --with-libmgr` / `ads-agent setup` / `ansysem-agent setup`.
-2. **On your laptop (Windows, macOS, or Linux)**: install `eda-bridge-runtime==0.6.0a1` and provision the self-contained Worker Kernel over passwordless SSH in one command:
+Have Python 3.10+, non-interactive SSH access, and a licensed EDA installation ready. If using pipx on Linux, make sure the chosen Python supports `venv` (typically `python3-venv` on Debian or Ubuntu).
+
+1. **Linux EDA server**: Follow the [Virtuoso](https://github.com/cottman99/virtuoso-agent-bridge), [ADS](https://github.com/cottman99/ads-agent-bridge), or [AEDT](https://github.com/cottman99/ansysem-agent-bridge) README to install and configure the in-EDA addon. Virtuoso can use system `/usr/bin/python3` 3.9+ for the sidecar and needs Python 3.10+ for the bridge service.
+2. **Controller**: Create and activate a Python virtual environment. Install the Runtime and the vendor bridge into **that same environment** so `connect` can bundle the adapter with the SSH Worker. For Virtuoso:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a1"
+python -m pip install "eda-bridge-runtime==0.6.0a1" "virtuoso-agent-bridge==0.6.0a1"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
-
-# Optional: start loopback /ui console, Streamable HTTP /mcp,
-# or opt-in remote SSH clipboard mirroring (off by default; min interval 1.5 s)
-eda-runtime serve --mirror-remote-clipboard
 ```
+
+For ADS or AEDT, replace `virtuoso-agent-bridge==0.6.0a1` with `ads-agent-bridge==0.6.0a1` or `ansysem-agent-bridge==0.6.0a1`. Use the X11 display for your EDA session. If discovery does not select the intended Python, add `--remote-python /path/to/python3.11` to `connect`.
+
+In the `doctor` JSON output, find your connection and check `reachable: true` and `bridge_version`.
+
+Optional: Run `eda-runtime serve` for the local `/ui` console. Add `--mirror-remote-clipboard` to opt in to SSH clipboard mirroring.
 
 ### Connect Any MCP Client
 
