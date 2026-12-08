@@ -170,8 +170,8 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 # 1. Pick one bridge; --include-deps exposes the eda-runtime command
 pipx install --include-deps "ads-agent-bridge==0.6.0a1"
 pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
-# Cadence Virtuoso (Linux host; install v0.6.0a1 wheel from GitHub Releases until PyPI Trusted Publishing is enabled):
-pipx install --include-deps "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
+# Cadence Virtuoso (Linux host):
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
 virtuoso-agent setup --with-libmgr   # and/or: ads-agent setup / ansysem-agent setup
@@ -189,12 +189,12 @@ Have Python 3.10+, non-interactive SSH access, and a licensed EDA installation r
 2. **Controller**: Create and activate a Python virtual environment. Install the Runtime and the vendor bridge into **that same environment** so `connect` can bundle the adapter with the SSH Worker. For Virtuoso:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a1" "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
+python -m pip install "eda-bridge-runtime==0.6.0a1" "virtuoso-agent-bridge==0.6.0a1"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 ```
 
-For ADS or AEDT, substitute `ads-agent-bridge==0.6.0a1` or `ansysem-agent-bridge==0.6.0a1` for the wheel URL. Use the X11 display for your EDA session. If discovery does not select the intended Python, add `--remote-python /path/to/python3.11` to `connect`.
+For ADS or AEDT, replace `virtuoso-agent-bridge==0.6.0a1` with `ads-agent-bridge==0.6.0a1` or `ansysem-agent-bridge==0.6.0a1`. Use the X11 display for your EDA session. If discovery does not select the intended Python, add `--remote-python /path/to/python3.11` to `connect`.
 
 In the `doctor` JSON output, find your connection and check `reachable: true` and `bridge_version`.
 

@@ -170,8 +170,8 @@ flowchart LR
 # 1. 选一条安装对应 Bridge（--include-deps 同时提供 eda-runtime 命令）
 pipx install --include-deps "ads-agent-bridge==0.6.0a1"
 pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
-# Cadence Virtuoso（Linux 宿主机；首次 PyPI Trusted Publishing 生效前请直接安装 GitHub Release wheel）：
-pipx install --include-deps "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
+# Cadence Virtuoso（Linux 宿主机）：
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
 virtuoso-agent setup --with-libmgr   # 和/或：ads-agent setup / ansysem-agent setup
@@ -189,12 +189,12 @@ eda-runtime doctor --probe
 2. **主控电脑**：创建并激活一个 Python 虚拟环境。将 Runtime 和所需厂商 Bridge 装在**同一个环境**中，`connect` 会从这里打包 SSH Worker。下面以 Virtuoso 为例。
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a1" "https://github.com/cottman99/virtuoso-agent-bridge/releases/download/v0.6.0a1/virtuoso_agent_bridge-0.6.0a1-py3-none-any.whl"
+python -m pip install "eda-bridge-runtime==0.6.0a1" "virtuoso-agent-bridge==0.6.0a1"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 ```
 
-ADS 或 AEDT 用户将 wheel URL 换成 `ads-agent-bridge==0.6.0a1` 或 `ansysem-agent-bridge==0.6.0a1`。将 `:2` 换成 EDA 会话的 X11 Display。若 SSH 自动发现未选中合适的 Python，可在 `connect` 后加 `--remote-python /path/to/python3.11`。
+ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge==0.6.0a1` 或 `ansysem-agent-bridge==0.6.0a1`。将 `:2` 换成 EDA 会话的 X11 Display。若 SSH 自动发现未选中合适的 Python，可在 `connect` 后加 `--remote-python /path/to/python3.11`。
 
 在 `doctor` 的 JSON 中确认对应连接的 `reachable` 为 `true`，并查看 `bridge_version`。
 
