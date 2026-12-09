@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .connections import ConnectionRegistry, ConnectionSpec, normalize_eda_name
+from .connections import ConnectionRegistry, ConnectionSpec, RuntimeConfig, normalize_eda_name
 from .context_store import (
     CONTEXT_REF_SCHEMA,
     ContextStore,
@@ -161,6 +161,7 @@ class ControlPlane:
         local_context_dirs: Sequence[str | Path] | None = None,
     ) -> None:
         self.registry = registry or ConnectionRegistry()
+        self.config = RuntimeConfig()
         self.state_dir = Path(state_dir) if state_dir is not None else runtime_home()
         self.events = event_bus or EventBus()
         self.contexts = ContextStore(self.state_dir / "contexts.sqlite3")
@@ -272,6 +273,7 @@ class ControlPlane:
                 **base,
                 "reachable": True,
                 "duration_ms": resp.duration_ms,
+                **self.config.resolve(spec),
                 **resp.data,
             }
         except Exception as exc:
@@ -288,7 +290,14 @@ class ControlPlane:
         if not specs:
             return []
         if not probe:
-            return [{**spec.to_dict(), "eda_short": normalize_eda_name(spec.eda)} for spec in specs]
+            return [
+                {
+                    **spec.to_dict(),
+                    **self.config.resolve(spec),
+                    "eda_short": normalize_eda_name(spec.eda),
+                }
+                for spec in specs
+            ]
         results: dict[str, dict[str, Any]] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(specs))) as pool:
             futs = {
@@ -307,7 +316,7 @@ class ControlPlane:
                         "reachable": False,
                         "error": {"code": type(exc).__name__, "message": str(exc)},
                     }
-        return [results[spec.connection_id] for spec in specs]
+        return [{**results[spec.connection_id], **self.config.resolve(spec)} for spec in specs]
 
     # ------------------------------------------------------------------
     # Context Discovery & Resolution
@@ -545,6 +554,7 @@ class ControlPlane:
         label = f"{prefix} · Live ({spec.connection_id})"
         return {
             "schema": LIVE_SESSION_SCHEMA,
+            **self.config.resolve(spec),
             "uri": f"eda://live/{spec.connection_id}",
             "label": label,
             "connection_id": spec.connection_id,
@@ -739,6 +749,7 @@ class ControlPlane:
                                 resolved[raw_id] = stored
 
         ordered = [resolved[cid] for cid in ids if cid in resolved]
+        ordered = [self._context_policy(item) for item in ordered]
         still_missing = [cid for cid in ids if cid not in resolved]
         live_sessions: list[dict[str, Any]] = []
         for conn_id in live_conns:
@@ -776,6 +787,10 @@ class ControlPlane:
             out["manifests"] = manifests
         return out
 
+    def _context_policy(self, item: dict[str, Any]) -> dict[str, Any]:
+        spec = self.registry.get(str(item.get("connection_id") or ""))
+        return {**item, **self.config.resolve(spec)} if spec else item
+
     def context(
         self,
         *,
@@ -794,7 +809,10 @@ class ControlPlane:
         if eff_action == "recent":
             return {
                 "action": "recent",
-                "contexts": self.list_recent_contexts(limit=limit, refresh=True),
+                "contexts": [
+                    self._context_policy(x)
+                    for x in self.list_recent_contexts(limit=limit, refresh=True)
+                ],
             }
         if eff_action == "resolve" and refs:
             res = self.resolve_contexts(
@@ -804,7 +822,10 @@ class ControlPlane:
         out: dict[str, Any] = {
             "action": eff_action,
             "connections": self.list_connections(probe=True),
-            "recent": self.list_recent_contexts(limit=limit, refresh=False),
+            "recent": [
+                self._context_policy(x)
+                for x in self.list_recent_contexts(limit=limit, refresh=False)
+            ],
         }
         if include_manifest:
             target_conns = (
@@ -994,6 +1015,7 @@ class ControlPlane:
         branch_name: str | None = None,
         max_runtime_seconds: int | None = None,
         stall_timeout_seconds: int | None = None,
+        executor_ref: str | None = None,
     ) -> dict[str, Any]:
         clean_mode = str(mode or "live").strip().lower()
         if clean_mode not in {"live", "live_patch", "background", "copy_solve"}:
@@ -1009,7 +1031,8 @@ class ControlPlane:
 
         if clean_mode in {"live", "live_patch"}:
             effective_mode = "live_patch" if clean_mode == "live_patch" else "live"
-            payload: dict[str, Any] = {"code": code}
+            policy = self.config.resolve(spec)
+            payload: dict[str, Any] = {"code": code, "save_policy": policy["save_policy"]}
             if validate_code:
                 payload["validate_code"] = validate_code
             if branch_name:
@@ -1056,6 +1079,7 @@ class ControlPlane:
                 "job_id": job_id,
                 "connection_id": spec.connection_id,
                 "duration_ms": resp.duration_ms,
+                **policy,
                 **resp.data,
                 **({"error": resp.error} if resp.error else {}),
             }
@@ -1065,6 +1089,8 @@ class ControlPlane:
         # background (in-place on current workspace) or copy_solve (opt-in isolated copy)
         isolate_copy = clean_mode == "copy_solve"
         payload = {"code": code, "isolate_copy": isolate_copy}
+        if executor_ref is not None:
+            payload["executor_ref"] = executor_ref
         if validate_code:
             payload["validate_code"] = validate_code
         if max_runtime_seconds is not None:
@@ -1117,7 +1143,7 @@ class ControlPlane:
         return out
 
     # ------------------------------------------------------------------
-    # Job Lifecycle & Rollback
+    # Job Lifecycle
     # ------------------------------------------------------------------
 
     def job(
@@ -1135,13 +1161,14 @@ class ControlPlane:
             raise ValueError(f"unsupported job action: {action!r}")
 
         if act == "rollback":
-            return self._rollback_patch(
-                patch_id=patch_id,
-                job_id=job_id,
-                ref=ref,
-                connection=connection,
-                timeout_seconds=timeout_seconds,
-            )
+            return {
+                "ok": False,
+                "status": "failed",
+                "error": {
+                    "code": "unsupported_operation",
+                    "message": "Generic in-place rollback is retired.",
+                },
+            }
 
         if not job_id or not str(job_id).strip():
             raise ValueError(f"job_id is required for job action={act!r}")
@@ -1158,16 +1185,29 @@ class ControlPlane:
                 payload={"job_id": remote_jid},
                 timeout_seconds=min(30.0, float(timeout_seconds)),
             )
-            cancelled = bool(resp.data.get("cancelled", resp.ok))
-            new_status = str(resp.data.get("status") or ("cancelled" if cancelled else "failed"))
+            cancelled = resp.data.get("status") == "cancelled"
+            requested = bool(resp.data.get("cancellation_requested", False))
+            new_status = str(
+                resp.data.get("status")
+                or (
+                    "cancelled"
+                    if cancelled
+                    else "cancellation_requested"
+                    if requested
+                    else "unknown"
+                )
+            )
             if indexed is not None:
-                self.jobs.update_job(jid, status=new_status, error=resp.error)
+                updated = self.jobs.update_job(jid, status=new_status, error=resp.error)
+                new_status = updated["status"]
+                cancelled = new_status == "cancelled"
             out = {
                 "ok": resp.ok,
                 "job_id": jid,
                 "connection_id": spec.connection_id,
                 "status": new_status,
                 "cancelled": cancelled,
+                "cancellation_requested": requested,
                 **({"error": resp.error} if resp.error else {}),
             }
             self.events.publish("job.updated", out)
@@ -1218,6 +1258,9 @@ class ControlPlane:
         indexed: dict[str, Any] | None,
         timeout_seconds: float,
     ) -> dict[str, Any]:
+        indexed = self.jobs.get_job(local_job_id) or indexed
+        if indexed and indexed["status"] in TERMINAL_JOB_STATUSES:
+            return {"ok": indexed["status"] != "failed", **indexed}
         prev_status = indexed.get("status") if indexed else None
         resp = self._send(
             spec,
@@ -1228,7 +1271,7 @@ class ControlPlane:
         data = dict(resp.data)
         status = str(data.get("status") or resp.status)
         if indexed is not None:
-            self.jobs.update_job(
+            updated = self.jobs.update_job(
                 local_job_id,
                 status=status,
                 stage=data.get("stage"),
@@ -1239,6 +1282,8 @@ class ControlPlane:
                 error=data.get("error") or resp.error,
                 artifacts=data.get("artifacts"),
             )
+            if updated["status"] != status:
+                return {"ok": updated["status"] != "failed", **updated}
         out: dict[str, Any] = {
             "ok": resp.ok,
             "job_id": local_job_id,
@@ -1260,60 +1305,6 @@ class ControlPlane:
             self.events.publish("job.completed", out)
         else:
             self.events.publish("job.updated", out)
-        return out
-
-    def _rollback_patch(
-        self,
-        *,
-        patch_id: str | None,
-        job_id: str | None,
-        ref: str | None,
-        connection: str | None,
-        timeout_seconds: int,
-    ) -> dict[str, Any]:
-        resolved_patch_id = str(patch_id or "").strip() or None
-        indexed_job = self.jobs.get_job(job_id) if job_id else None
-        if not resolved_patch_id and indexed_job is not None:
-            resolved_patch_id = indexed_job.get("patch_id")
-        if not resolved_patch_id:
-            raise ValueError("patch_id (or job_id with an associated patch_id) is required")
-
-        patch = self.jobs.get_patch(resolved_patch_id)
-        conn_id = (
-            connection
-            or (patch["connection_id"] if patch else None)
-            or (indexed_job["connection_id"] if indexed_job else None)
-        )
-        saved_target = dict((patch or {}).get("target") or {})
-        if conn_id:
-            spec = self.registry.resolve(connection_id=conn_id)
-            target = saved_target
-        else:
-            spec, target, _ = self._resolve_target_and_spec(ref=ref, target=saved_target)
-
-        resp = self._send(
-            spec,
-            "eda.rollback",
-            target=target,
-            payload={"patch_id": resolved_patch_id},
-            timeout_seconds=max(30.0, float(timeout_seconds)),
-            idempotency_key=new_id("idem"),
-        )
-        rolled_back = bool(resp.data.get("rolled_back", resp.ok))
-        detail = str(resp.data.get("detail") or "")
-        if rolled_back and patch is not None:
-            self.jobs.mark_patch_rolled_back(resolved_patch_id, detail=detail)
-        out: dict[str, Any] = {
-            "ok": resp.ok,
-            "connection_id": spec.connection_id,
-            "patch_id": resolved_patch_id,
-            "rolled_back": rolled_back,
-            "rollback_mode": resp.data.get("rollback_mode")
-            or (patch.get("rollback_mode") if patch else None),
-            "detail": detail,
-            **({"error": resp.error} if resp.error else {}),
-        }
-        self.events.publish("patch.rolled_back", out)
         return out
 
     # ------------------------------------------------------------------

@@ -168,6 +168,10 @@ def render_console_ui(*, api_url: str, token: str) -> str:
         </div>
         <div class="ctrls">
           ${{c.live_copy_link ? `<button class="btn" data-copy="${{esc(c.live_copy_link)}}">COPY LIVE</button>` : ""}}
+          <label>Save policy <select data-policy="${{esc(c.connection_id)}}" aria-label="Save policy">
+            ${{["user_approval", "agent_decided", "auto_save"].map(p => `<option value="${{p}}" ${{p === c.save_policy ? "selected" : ""}}>${{p}}</option>`).join("")}}
+            <option value="">Inherit global</option>
+          </select> (${{esc(c.save_policy_source)}})</label>
           <button class="btn" data-test="${{esc(c.connection_id)}}">TEST</button>
           <button class="btn danger" data-del="${{esc(c.connection_id)}}">REMOVE</button>
         </div>
@@ -182,6 +186,14 @@ def render_console_ui(*, api_url: str, token: str) -> str:
       }};
     }});
 
+    cEl.querySelectorAll("[data-policy]").forEach((b) => {{
+      b.onchange = async () => {{
+        try {{
+          await api("/v1/connections/" + encodeURIComponent(b.dataset.policy) + "/policy", {{ method: "POST", body: JSON.stringify({{ save_policy: b.value || null }}) }});
+          await loadAll(false);
+        }} catch (e) {{ note("ERR: " + e.message); await loadAll(false); }}
+      }};
+    }});
     cEl.querySelectorAll("[data-test]").forEach((b) => {{
       b.onclick = async () => {{
         note("Testing " + b.dataset.test + "...");
@@ -203,10 +215,9 @@ def render_console_ui(*, api_url: str, token: str) -> str:
     const jEl = document.getElementById("job-list");
     jEl.innerHTML = state.jobs.length ? state.jobs.map((j) => {{
       const st = String(j.status || "");
-      const active = ["accepted", "queued", "running"].includes(st);
+      const active = ["accepted", "queued", "running", "cancellation_requested"].includes(st);
       const cls = st === "completed" ? "ok" : active ? "run" : st === "failed" ? "err" : "";
       const pct = typeof j.percent === "number" ? (" " + Math.round(j.percent) + "%") : "";
-      const canRollback = Boolean(j.patch_id && !j.rolled_back && st === "completed");
       return `<div class="row">
         <div>
           <div><span class="tag ${{cls}}">${{esc(st)}}${{pct}}</span> <strong>${{esc(j.job_id)}}</strong> · ${{esc(j.mode)}} · ${{esc(j.connection_id)}}</div>
@@ -214,7 +225,6 @@ def render_console_ui(*, api_url: str, token: str) -> str:
         </div>
         <div class="ctrls">
           ${{active ? `<button class="btn danger" data-cancel="${{esc(j.job_id)}}">CANCEL</button>` : ""}}
-          ${{canRollback ? `<button class="btn solid" data-rollback="${{esc(j.patch_id)}}">ROLLBACK</button>` : ""}}
         </div>
       </div>`;
     }}).join("") : '<div class="empty">No active jobs or recent patches.</div>';
@@ -225,13 +235,6 @@ def render_console_ui(*, api_url: str, token: str) -> str:
         await loadAll(false);
       }};
     }});
-    jEl.querySelectorAll("[data-rollback]").forEach((b) => {{
-      b.onclick = async () => {{
-        await api("/v1/patches/" + encodeURIComponent(b.dataset.rollback) + "/rollback", {{ method: "POST", body: "{{}}" }});
-        await loadAll(false);
-      }};
-    }});
-
     document.getElementById("ctx-count").textContent = String(state.contexts.length);
     const xEl = document.getElementById("ctx-list");
     xEl.innerHTML = state.contexts.length ? state.contexts.map((x) => {{

@@ -287,6 +287,7 @@ def test_mcp_mentions_and_virtuoso_minimal_prompt(tmp_path: Path) -> None:
         assert sorted(p["name"] for p in plist["result"]["prompts"]) == [
             "ads-minimal",
             "ansysem-minimal",
+            "jlceda-minimal",
             "virtuoso-minimal",
         ]
         pget = handler.handle(
@@ -387,7 +388,18 @@ def test_remote_probe_sh_detect_virtuoso_and_no_shell_sourcing(tmp_path: Path) -
     assert result["tools"]["ocean"] is not None
 
 
-def test_build_stdlib_bundle_locates_and_packs_virtuoso_static_assets(tmp_path: Path) -> None:
+def test_build_stdlib_bundle_locates_and_packs_virtuoso_static_assets(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Exercise fallback discovery independently of locally installed vendor packages.
+    import importlib.util
+
+    original_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: None if name == "virtuoso_agent_bridge" else original_find_spec(name),
+    )
     pkg_src = tmp_path / "virtuoso-agent-bridge" / "src"
     pkg_root = pkg_src / "virtuoso_agent_bridge"
     (pkg_root / "skill_assets").mkdir(parents=True)

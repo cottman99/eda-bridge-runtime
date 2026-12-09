@@ -149,7 +149,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
-        assert health["version"] == "0.6.0a1"
+        assert health["version"] == "0.6.0a2"
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:
@@ -212,8 +212,10 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             data=b"{}",
             headers=headers,
         )
-        with opener.open(rb_req, timeout=15) as resp:
-            assert json.loads(resp.read().decode("utf-8"))["rolled_back"] is True
+        with pytest.raises(urllib.error.HTTPError) as error:
+            opener.open(rb_req, timeout=15)
+        assert error.value.code == 409
+        assert json.loads(error.value.read())["error"]["code"] == "unsupported_operation"
 
         # 6. POST /mcp Streamable HTTP
         mcp_req = urllib.request.Request(

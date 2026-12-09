@@ -51,8 +51,9 @@ class DurableService:
                 job_id=job_id,
                 data={
                     "job_id": job_id,
-                    "status": job["state"],
-                    "cancelled": True,
+                    "status": job["status"],
+                    "cancelled": job["cancelled"],
+                    "cancellation_requested": job["cancellation_requested"],
                 },
                 duration_ms=_ms(),
             )

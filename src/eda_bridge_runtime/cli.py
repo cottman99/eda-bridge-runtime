@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from ._version import __version__
-from .connections import ConnectionRegistry, ConnectionSpec
+from .connections import SAVE_POLICIES, ConnectionRegistry, ConnectionSpec, RuntimeConfig
 from .ledger import ExecutionLedger
 from .protocol import PROTOCOL_VERSION, RuntimeFacts
 from .resources import runtime_home
@@ -45,6 +45,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
 
+    config = sub.add_parser("config", help="Manage runtime defaults.")
+    config_sub = config.add_subparsers(dest="config_action", required=True)
+    for action in ("get", "set"):
+        item = config_sub.add_parser(action)
+        item.add_argument("key", choices=("save_policy",))
+        if action == "set":
+            item.add_argument("value", choices=SAVE_POLICIES)
+
     # doctor
     doctor = sub.add_parser("doctor", help="Inspect runtime health, bridges, and connections.")
     doctor.add_argument("--registry", type=Path)
@@ -60,6 +68,7 @@ def _parser() -> argparse.ArgumentParser:
         help="Auto-discover and zero-dep SSH provision local or remote EDA bridges.",
     )
     connect.add_argument("--registry", type=Path)
+    connect.add_argument("--save-policy", choices=SAVE_POLICIES)
     target = connect.add_mutually_exclusive_group(required=True)
     target.add_argument(
         "--local", action="store_true", help="Connect local ADS/AEDT/Virtuoso/JLCEDA installs."
@@ -151,6 +160,12 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+
+    if args.command == "config":
+        config = RuntimeConfig()
+        result = config.get() if args.config_action == "get" else config.set_save_policy(args.value)
+        print(json.dumps(result))
+        return 0
 
     if args.command == "mcp" and args.mcp_command == "serve":
         _configure_protocol_stdio()
@@ -265,6 +280,11 @@ def main(argv: list[str] | None = None) -> int:
                 remote_python=args.remote_python,
                 display=args.display,
             )
+        if args.save_policy is not None:
+            result["registered"] = [
+                registry.set_save_policy(item["connection_id"], args.save_policy).to_dict()
+                for item in result.get("registered", [])
+            ]
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
 

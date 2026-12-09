@@ -119,6 +119,7 @@ class JobIndex:
                     artifacts_json = COALESCE(excluded.artifacts_json, jobs.artifacts_json),
                     stage_dir = COALESCE(excluded.stage_dir, jobs.stage_dir),
                     updated_at = excluded.updated_at
+                WHERE jobs.status NOT IN ('completed', 'failed', 'cancelled', 'rolled_back')
                 """,
                 (
                     jid,
@@ -164,6 +165,8 @@ class JobIndex:
             existing = self.get_job(job_id)
             if existing is None:
                 raise KeyError(f"unknown job_id: {job_id}")
+            if existing["status"] in {"completed", "failed", "cancelled", "rolled_back"}:
+                return existing
             now = utc_now()
             self._conn.execute(
                 """
@@ -253,7 +256,7 @@ class JobIndex:
             rows = self._conn.execute(
                 """
                 SELECT job_id FROM jobs
-                WHERE status IN ('accepted', 'queued', 'running')
+                WHERE status IN ('accepted', 'queued', 'running', 'cancellation_requested')
                 ORDER BY updated_at DESC LIMIT ?
                 """,
                 (bounded,),
