@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .connections import ConnectionRegistry, ConnectionSpec, normalize_eda_name
+from .consent import approval_required
 from .context_store import (
     CONTEXT_REF_SCHEMA,
     ContextStore,
@@ -971,12 +972,17 @@ class ControlPlane:
         branch_name: str | None = None,
         max_runtime_seconds: int | None = None,
         stall_timeout_seconds: int | None = None,
+        save_approved: bool = False,
     ) -> dict[str, Any]:
         clean_mode = str(mode or "live").strip().lower()
         if clean_mode not in {"live", "live_patch", "background", "copy_solve"}:
             raise ValueError("eda.run mode must be 'live', 'background', or 'copy_solve'")
         if not isinstance(code, str) or not code.strip():
             raise ValueError("code is required for eda.run")
+        if not save_approved:
+            refusal = approval_required(clean_mode, code)
+            if refusal is not None:
+                return refusal
 
         spec, merged_target, _ = self._resolve_target_and_spec(
             ref=ref, connection=connection, target=target

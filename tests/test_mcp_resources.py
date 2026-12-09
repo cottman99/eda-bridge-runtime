@@ -656,7 +656,21 @@ def test_hfss3dlayout_ref_routes_to_ansysem_and_run_modes_default_live_or_inplac
         assert live_res["ok"] is True
         assert live_res["mode"] == "live"
 
-        bg_res = control.run(mode="background", code="result = {'ok': True}", ref="eda://c/e9959e")
+        held = control.run(mode="background", code="result = {'ok': True}", ref="eda://c/e9959e")
+        assert held["ok"] is False
+        assert held["status"] == "needs_approval"
+        assert held["error"]["code"] == "save_approval_required"
+
+        saving_live = control.run(code="oProject.Save()", ref="eda://c/e9959e")
+        assert saving_live["status"] == "needs_approval"
+        assert "Save()" in saving_live["error"]["reason"]
+
+        bg_res = control.run(
+            mode="background",
+            code="result = {'ok': True}",
+            ref="eda://c/e9959e",
+            save_approved=True,
+        )
         assert bg_res["ok"] is True
         assert bg_res["mode"] == "background"
         assert bg_res["isolate_copy"] is False

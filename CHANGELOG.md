@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Ask before saving the person's workspace**: `eda.run` now returns `status="needs_approval"` (`save_approval_required`) instead of running a step that would write the open workspace to disk: any `mode="background"` in-place solve, or `mode="live"` code that calls a common save or solve-in-place entry point (`dbSave`, `maeSaveSetup`, `.Save()`, `.save_project()`, `.Analyze()`, …). The agent asks the person, then calls again with `save_approved=true`. `copy_solve` never needs approval. One vendor-neutral gate in `consent.py` covers ADS, AEDT and Virtuoso; the MCP server `instructions`, the three built-in prompts and the Codex Skill state the same rule.
+
 ## 0.6.0a1 - 2026-12-06
 
 - **First-class Cadence Virtuoso / Maestro / ViVA / Spectre support (`virtuoso-agent-bridge`)**:
