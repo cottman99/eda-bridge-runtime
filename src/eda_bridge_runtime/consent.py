@@ -19,8 +19,10 @@ import re
 
 # Vendor-neutral save/solve-in-place verbs. Kept short on purpose: it names the call
 # shapes official EDA APIs use for "write the open design to disk".
+_SKILL_SAVE = r"(?:dbSave|maeSaveSetup|axlSaveSetup)"
 _PERSISTING_CALL = re.compile(
-    r"\b(?:dbSave|maeSaveSetup|axlSaveSetup)\s*\("
+    rf"\b{_SKILL_SAVE}\s*\("
+    rf"|\(\s*{_SKILL_SAVE}(?=[\s;)])"
     r"|\.(?:save|save_as|save_project|save_design|Save|SaveAs|SaveProject)\s*\("
     r"|\.(?:Analyze|AnalyzeAll|analyze|analyze_setup|analyze_all|solve_in_batch)\s*\("
 )
@@ -35,7 +37,7 @@ def persisting_reason(mode: str, code: str) -> str | None:
     if mode in {"live", "live_patch"}:
         match = _PERSISTING_CALL.search(code or "")
         if match:
-            name = match.group(0).strip(" .(\t\n")
+            name = match.group(0).strip(" .(\t\n\r\v\f")
             return f"the live code calls {name}()"
     return None
 
