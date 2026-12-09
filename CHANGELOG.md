@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0a2 - 2026-12-09
+
+- **Retire fragile in-place programmatic rollback**: Remove `rollback` from the public `eda.job` MCP schema and `/ui` live-patch controls, returning explicit `unsupported_operation` on legacy `eda.rollback` calls so engineers rely on native EDA `Ctrl+Z`, un-saved memory edits, or explicit `branch_name` / `copy_solve` isolation.
+- **Persistent 3-mode `save_policy` (`user_approval` / `agent_decided` / `auto_save`)**: Persist global default (`runtime-config.json`) and per-connection overrides (`connections.json`) with CLI (`eda-runtime config get/set save_policy`, `connect --save-policy`), HTTP (`/v1/config`, `/v1/connections/<id>/policy`), `/ui` selector, dynamic surfacing in `eda.context` / `list_connections`, and updated minimal prompts including `prompts/jlceda-minimal.md`.
+- **Honest two-stage cancellation & `executor_ref` routing**: Distinguish immediate `cancelled` (for `queued` jobs) from `cancellation_requested` (for `running` jobs) while preventing late events from overwriting confirmed terminal states; pass optional `executor_ref` through `eda.run` for multi-executor bridges such as Virtuoso Spectre/OCEAN.
+
 ## 0.6.0a1 - 2026-12-06
 
 - **First-class Cadence Virtuoso / Maestro / ViVA / Spectre support (`virtuoso-agent-bridge`)**:

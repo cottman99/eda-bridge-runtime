@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +94,52 @@ def default_connections_path() -> Path:
     return runtime_home() / "connections.json"
 
 
+SAVE_POLICIES = ("user_approval", "agent_decided", "auto_save")
+
+
+def validate_save_policy(value: str) -> str:
+    if value not in SAVE_POLICIES:
+        raise ValueError(f"save_policy must be one of {SAVE_POLICIES}")
+    return value
+
+
+class RuntimeConfig:
+    """Owner-controlled global defaults, persisted independently of connections."""
+
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path is not None else runtime_home() / "runtime-config.json"
+
+    def get(self) -> dict[str, Any]:
+        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        return {
+            **data,
+            "save_policy": validate_save_policy(data.get("save_policy", "user_approval")),
+        }
+
+    def set_save_policy(self, value: str) -> dict[str, Any]:
+        value = validate_save_policy(value)
+        data = {**self.get(), "save_policy": value}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(prefix="config-", suffix=".json", dir=self.path.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(data, stream, indent=2)
+                stream.write("\n")
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return data
+
+    def resolve(self, spec: ConnectionSpec) -> dict[str, str]:
+        return {
+            "save_policy": spec.save_policy
+            if spec.save_policy is not None
+            else self.get()["save_policy"],
+            "save_policy_source": "connection" if spec.save_policy is not None else "global",
+        }
+
+
 @dataclass(frozen=True)
 class ConnectionSpec:
     connection_id: str
@@ -109,8 +155,11 @@ class ConnectionSpec:
     version: str | None = None
     install_root: str | None = None
     display: str | None = None
+    save_policy: str | None = None
 
     def __post_init__(self) -> None:
+        if self.save_policy is not None:
+            validate_save_policy(self.save_policy)
         if not _ID.fullmatch(self.connection_id):
             raise ValueError("connection_id must be 1..64 safe identifier characters")
         if not self.eda.strip() or not self.command:
@@ -147,7 +196,7 @@ class ConnectionSpec:
         value["command"] = list(self.command)
         value["ssh_options"] = list(self.ssh_options)
         value["env"] = dict(self.env)
-        for opt_key in ("node_id", "label", "version", "install_root", "display"):
+        for opt_key in ("node_id", "label", "version", "install_root", "display", "save_policy"):
             if value.get(opt_key) is None:
                 value.pop(opt_key, None)
         return value
@@ -172,6 +221,7 @@ class ConnectionSpec:
             "version",
             "install_root",
             "display",
+            "save_policy",
         }
         filtered = {k: v for k, v in data.items() if k in allowed}
         return cls(**filtered)
@@ -220,6 +270,10 @@ class ConnectionRegistry:
         values[spec.connection_id] = spec
         self._write(list(values.values()))
         return spec
+
+    def set_save_policy(self, connection_id: str, value: str | None) -> ConnectionSpec:
+        spec = self.resolve(connection_id=connection_id)
+        return self.upsert(replace(spec, save_policy=value))
 
     def remove(self, connection_id: str) -> bool:
         values = {item.connection_id: item for item in self.list()}

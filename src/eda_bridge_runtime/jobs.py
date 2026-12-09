@@ -169,7 +169,12 @@ class JobStore:
         with self.connection:
             job = self.get(job_id)
             if job["state"] not in {"queued", "running"}:
-                return job
+                return {
+                    **job,
+                    "status": job["state"],
+                    "cancelled": job["state"] == "cancelled",
+                    "cancellation_requested": self.cancellation_requested(job_id),
+                }
             self.connection.execute(
                 "INSERT OR IGNORE INTO job_cancellations VALUES (?, ?, ?)",
                 (job_id, reason, utc_now()),
@@ -184,7 +189,13 @@ class JobStore:
                 "cancelled" if job["state"] == "queued" else "running",
                 {"event": "cancellation.requested", "purpose": reason},
             )
-        return self.get(job_id)
+        job = self.get(job_id)
+        return {
+            **job,
+            "status": "cancellation_requested" if job["state"] == "running" else job["state"],
+            "cancelled": job["state"] == "cancelled",
+            "cancellation_requested": self.cancellation_requested(job_id),
+        }
 
     def cancellation_requested(self, job_id: str) -> bool:
         return (

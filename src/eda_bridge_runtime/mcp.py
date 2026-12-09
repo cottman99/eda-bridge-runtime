@@ -200,7 +200,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "enum": ["live", "background", "copy_solve", "live_patch"],
                     "description": (
                         "Execution mode: 'live' (default; alias 'live_patch') operates directly "
-                        "on the open workspace with native undo; 'background' runs detached "
+                        "on the open workspace under its configured save policy; "
+                        "'background' runs detached "
                         "in-place without copying the workspace; 'copy_solve' creates an opt-in "
                         "isolated sandbox copy."
                     ),
@@ -240,6 +241,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "minimum": 1,
                     "maximum": 86400,
                 },
+                "executor_ref": {
+                    "type": "string",
+                    "description": (
+                        "Optional bridge executor selector for background or copy_solve execution."
+                    ),
+                },
                 "stall_timeout_seconds": {
                     "type": "integer",
                     "minimum": 0,
@@ -252,16 +259,15 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "eda.job",
-        "title": "Manage Detached EDA Jobs & Reversible Patches",
+        "title": "Manage Detached EDA Jobs",
         "description": (
-            "Check status, wait for completion, cancel a running copy_solve job, or roll back a "
-            "live_patch using job_id or patch_id."
+            "Check status, wait for completion, or request cancellation of a detached job."
         ),
         "inputSchema": _obj_schema(
             {
                 "action": {
                     "type": "string",
-                    "enum": ["status", "wait", "cancel", "rollback"],
+                    "enum": ["status", "wait", "cancel"],
                 },
                 "job_id": {"type": "string"},
                 "patch_id": {"type": "string"},
@@ -308,6 +314,11 @@ _STATIC_RESOURCES: list[dict[str, Any]] = [
 ]
 
 _PROMPT_DEFS: dict[str, dict[str, Any]] = {
+    "jlceda-minimal": {
+        "name": "jlceda-minimal",
+        "description": "Minimal operational guardrails for JLCEDA Pro.",
+        "file": "jlceda-minimal.md",
+    },
     "ads-minimal": {
         "name": "ads-minimal",
         "description": "Minimal operational guardrails for Keysight ADS.",
@@ -588,6 +599,7 @@ class MCPHandler:
                     branch_name=args.get("branch_name"),
                     max_runtime_seconds=args.get("max_runtime_seconds"),
                     stall_timeout_seconds=args.get("stall_timeout_seconds"),
+                    executor_ref=args.get("executor_ref"),
                 )
             elif name == "eda.job":
                 data = self.control.job(

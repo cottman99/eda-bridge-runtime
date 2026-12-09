@@ -377,6 +377,9 @@ class LocalAPIServer:
                             )
                         self._send_json(200, ctx_item)
                         return
+                    if path == "/v1/config":
+                        self._send_json(200, outer.control.config.get())
+                        return
                     if path == "/v1/connections":
                         probe = (query.get("probe") or ["0"])[0] in {"1", "true", "yes"}
                         conns = []
@@ -436,6 +439,18 @@ class LocalAPIServer:
 
                 try:
                     body = self._read_json_body()
+                    if path == "/v1/config":
+                        self._send_json(
+                            200, outer.control.config.set_save_policy(body["save_policy"])
+                        )
+                        return
+                    if path.startswith("/v1/connections/") and path.endswith("/policy"):
+                        cid = urllib.parse.unquote(path[len("/v1/connections/") : -len("/policy")])
+                        spec = outer.control.registry.set_save_policy(cid, body["save_policy"])
+                        self._send_json(
+                            200, {"connection_id": cid, **outer.control.config.resolve(spec)}
+                        )
+                        return
                     if path == "/mcp":
                         self._handle_mcp_post(body)
                         return

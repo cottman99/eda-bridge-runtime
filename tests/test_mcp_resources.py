@@ -312,13 +312,14 @@ def test_mcp_initialize_tools_resources_and_all_five_tools(tmp_path: Path) -> No
                 },
             }
         )
-        assert rb_call["result"]["structuredContent"]["rolled_back"] is True
+        assert rb_call["result"]["structuredContent"]["error"]["code"] == "unsupported_operation"
 
         # 11. prompts/list & prompts/get
         plist = handler.handle({"jsonrpc": "2.0", "id": 14, "method": "prompts/list", "params": {}})
         assert sorted(p["name"] for p in plist["result"]["prompts"]) == [
             "ads-minimal",
             "ansysem-minimal",
+            "jlceda-minimal",
             "virtuoso-minimal",
         ]
         pget = handler.handle(
