@@ -119,3 +119,24 @@ def test_write_local_clipboard_supports_macos_x11_and_wayland(monkeypatch) -> No
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     assert clipboard.write_local_clipboard("hello-x11") is True
     assert calls[-1] == (["xclip", "-selection", "clipboard"], "hello-x11")
+
+
+def test_open_clipboard_with_retry_backs_off_across_transient_locks(monkeypatch) -> None:
+    sleeps: list[float] = []
+    attempts = {"n": 0}
+
+    def fake_open(_hwnd) -> int:
+        attempts["n"] += 1
+        return 1 if attempts["n"] == 4 else 0
+
+    monkeypatch.setattr(clipboard.time, "sleep", lambda dt: sleeps.append(dt))
+    assert clipboard._open_clipboard_with_retry(fake_open, attempts=8, retry_delay_seconds=0.015)
+    assert attempts["n"] == 4
+    assert sleeps == [0.015, 0.015, 0.015]
+
+    sleeps.clear()
+    attempts["n"] = 0
+    assert not clipboard._open_clipboard_with_retry(
+        lambda _hwnd: 0, attempts=3, retry_delay_seconds=0.01
+    )
+    assert sleeps == [0.01, 0.01]
