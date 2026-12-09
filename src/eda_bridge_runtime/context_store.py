@@ -451,6 +451,10 @@ def validate_context_ref(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
     if payload.get("connection_id"):
         normalized["connection_id"] = str(payload["connection_id"])
+    if isinstance(payload.get("summary"), str) and payload["summary"].strip():
+        normalized["summary"] = payload["summary"]
+    if isinstance(payload.get("details"), Mapping):
+        normalized["details"] = copy.deepcopy(dict(payload["details"]))
     return normalized
 
 
