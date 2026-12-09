@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>Click <em>Copy for AI</em> inside Keysight ADS, Ansys HFSS, or Cadence Virtuoso. Paste one short <code>eda://c/…</code> link into any AI agent. Operate directly on your active workspace—reversible in-place, with isolation strictly on your terms.</strong>
+  <strong>Click <em>Copy for AI</em> inside Keysight ADS, Ansys HFSS, Cadence Virtuoso, or JLCEDA Pro (嘉立创 EDA). Paste one short <code>eda://c/…</code> link into any AI agent. Operate directly on your active workspace—reversible in-place, with isolation strictly on your terms.</strong>
 </p>
 
 <p align="center">
@@ -130,6 +130,7 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a1`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · 18+10 Schematic/Symbol popups, Layout L/XL/EXL Menu Builder, Maestro History/Results hooks, 0o600 UDS IPC, Spectre/OCEAN |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a1`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · Schematic/Layout, DDS, Momentum EM (`adsMomWrapper` + `inspect_citi`) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a1`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout** (`.aedt`+`.aedb`), generic PyAEDT & offline PyEDB |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a1`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge | Windows, macOS & Linux · **V4.1.126+ verified** + Day-0 **EDA v5** 46-target native right-click · Dual-mode (`eda://c/…` cards + zero-dependency `jlc-ext.com` semantic block), schematic/PCB/LCSC library capture, `lceda-pro doc api` & headless copy-solve |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 

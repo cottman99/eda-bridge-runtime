@@ -60,6 +60,19 @@ _EDA_SHORT_ALIASES: dict[str, str] = {
     "viva": "virtuoso",
     "spectre": "virtuoso",
     "ocean": "virtuoso",
+    "jlceda": "jlceda",
+    "jlceda-pro": "jlceda",
+    "jlceda_pro": "jlceda",
+    "jlceda pro": "jlceda",
+    "lceda": "jlceda",
+    "lceda-pro": "jlceda",
+    "easyeda": "jlceda",
+    "easyeda-pro": "jlceda",
+    "easyeda_pro": "jlceda",
+    "easyeda pro": "jlceda",
+    "jlceda-sch": "jlceda",
+    "jlceda-pcb": "jlceda",
+    "jlceda-lib": "jlceda",
 }
 
 

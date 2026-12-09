@@ -412,6 +412,7 @@ _BRIDGE_REPO_PACKAGES: tuple[tuple[str, str], ...] = (
     ("ads_agent_bridge", "ads-agent-bridge"),
     ("ansysem_agent_bridge", "ansysem-agent-bridge"),
     ("virtuoso_agent_bridge", "virtuoso-agent-bridge"),
+    ("jlceda_agent_bridge", "jlceda-agent-bridge"),
 )
 
 
@@ -445,6 +446,7 @@ def build_stdlib_bundle(
         "ads_agent_bridge",
         "ansysem_agent_bridge",
         "virtuoso_agent_bridge",
+        "jlceda_agent_bridge",
     ),
     extra_search_dirs: list[Path] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
@@ -794,17 +796,69 @@ def discover_local_targets() -> dict[str, Any]:
             except Exception:
                 pass
 
+    jlceda_roots: list[dict[str, str]] = []
+    seen_jlc: set[str] = set()
+
+    def _add_jlceda(root_path: Path, name: str) -> None:
+        try:
+            resolved = root_path.resolve()
+        except OSError:
+            return
+        key = os.path.normcase(str(resolved))
+        if resolved.is_dir() and key not in seen_jlc:
+            seen_jlc.add(key)
+            jlceda_roots.append({"root": str(resolved), "name": name})
+
+    for env_key in ("JLCEDA_PRO_ROOT", "EASYEDA_PRO_ROOT", "LCEDA_PRO_ROOT"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            p = Path(val).expanduser()
+            _add_jlceda(p, p.name)
+    for env_key in ("JLCEDA_PRO_EXE", "EASYEDA_PRO_EXE", "LCEDA_PRO_EXE"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            p = Path(val).expanduser()
+            if p.is_file():
+                _add_jlceda(p.parent, p.parent.name)
+
+    jlceda_bridge_ok = _locate_package_root("jlceda_agent_bridge") is not None
+    if jlceda_bridge_ok:
+        try:
+            from jlceda_agent_bridge.discovery import (
+                discover_jlceda_installations as discover_jlc,
+            )
+
+            for inst in discover_jlc():
+                p = Path(inst.root)
+                label = (
+                    f"{inst.edition} {inst.version}"
+                    if getattr(inst, "version", None) and inst.version != "unknown"
+                    else p.name
+                )
+                _add_jlceda(p, label)
+        except Exception:
+            pass
+    if not jlceda_roots:
+        for cand_bin in ("lceda-pro", "easyeda-pro"):
+            found_bin = shutil.which(cand_bin)
+            if found_bin:
+                bp = Path(found_bin).resolve()
+                _add_jlceda(bp.parent, bp.parent.name)
+
     return {
         "python": sys.executable,
         "ads": ads_roots,
         "ansysem": ansys_roots,
         "virtuoso": virtuoso_roots,
+        "jlceda": jlceda_roots,
         "ads_installed": [x["root"] for x in ads_roots],
         "ansysem_installed": ansys_roots,
         "virtuoso_installed": [x["root"] for x in virtuoso_roots],
+        "jlceda_installed": [x["root"] for x in jlceda_roots],
         "ads_bridge_available": ads_bridge_ok,
         "ansysem_bridge_available": ansys_bridge_ok,
         "virtuoso_bridge_available": virtuoso_bridge_ok,
+        "jlceda_bridge_available": jlceda_bridge_ok,
     }
 
 
@@ -841,9 +895,10 @@ def connect_local_targets(
     ads_roots: list[str] | None = None,
     ansysem_roots: list[str] | None = None,
     virtuoso_roots: list[str] | None = None,
+    jlceda_roots: list[str] | None = None,
     verify: bool = True,
 ) -> dict[str, Any]:
-    """Register local ADS, AnsysEM, and Virtuoso connections using structured ConnectionSpec.env."""
+    """Register local ADS, AnsysEM, Virtuoso, and JLCEDA connections."""
     info = discover_local_targets()
     py = python_executable or sys.executable
     utf8_flag = ("-X", "utf8") if sys.platform == "win32" else ()
@@ -857,9 +912,13 @@ def connect_local_targets(
     sel_virtuoso = [r.strip() for r in (virtuoso_roots or []) if r and r.strip()] or (
         [info["virtuoso_installed"][0]] if info["virtuoso_installed"] else []
     )
+    sel_jlceda = [r.strip() for r in (jlceda_roots or []) if r and r.strip()] or (
+        [info["jlceda_installed"][0]] if info.get("jlceda_installed") else []
+    )
     ads_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ads", [])}
     ansys_meta_by_root = {_norm_root(x["root"]): x for x in info.get("ansysem", [])}
     virt_meta_by_root = {_norm_root(x["root"]): x for x in info.get("virtuoso", [])}
+    jlc_meta_by_root = {_norm_root(x["root"]): x for x in info.get("jlceda", [])}
 
     if (info["ads_bridge_available"] or ads_roots) and sel_ads:
         for root in sel_ads:
@@ -957,9 +1016,38 @@ def connect_local_targets(
             registry.upsert(spec)
             registered_specs.append(spec)
 
+    if (info.get("jlceda_bridge_available") or jlceda_roots) and sel_jlceda:
+        for root in sel_jlceda:
+            meta = jlc_meta_by_root.get(_norm_root(root), {})
+            label = str(meta.get("name") or Path(root).name)
+            cid = _resolve_provision_connection_id(
+                registry,
+                prefix="local",
+                node_id="local",
+                vendor_eda="jlceda-pro",
+                default_suffix="jlceda",
+                version_suffix=f"jlceda-{Path(root).name}",
+                install_root=root,
+                multi_in_call=len(sel_jlceda) > 1,
+            )
+            spec = ConnectionSpec(
+                connection_id=cid,
+                eda="jlceda-pro",
+                kind="local",
+                command=(py, *utf8_flag, "-m", "jlceda_agent_bridge", "runtime", "serve"),
+                env={"JLCEDA_PRO_ROOT": root},
+                timeout_seconds=120.0,
+                node_id="local",
+                label=label,
+                version=label,
+                install_root=root,
+            )
+            registry.upsert(spec)
+            registered_specs.append(spec)
+
     if not registered_specs:
         raise ProvisionError(
-            "No local ADS/AEDT/Virtuoso installation detected",
+            "No local ADS/AEDT/Virtuoso/JLCEDA installation detected",
             error_code="no_local_eda",
             diagnostics={
                 "host": "localhost",
@@ -970,7 +1058,8 @@ def connect_local_targets(
                     host="localhost",
                     error_code="no_local_eda",
                     summary=(
-                        "No local Keysight ADS, Ansys AEDT, or Cadence Virtuoso installation found"
+                        "No local Keysight ADS, Ansys AEDT, Cadence Virtuoso, or JLCEDA Pro "
+                        "installation found"
                     ),
                 ),
             },
