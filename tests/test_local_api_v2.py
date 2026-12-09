@@ -353,3 +353,96 @@ def test_local_api_mentions_endpoint_returns_captures_and_live_connections(tmp_p
     finally:
         server.stop()
         control.close()
+
+
+def test_opt_in_remote_clipboard_mirror_retries_after_clipboard_write_failure(
+    tmp_path: Path,
+) -> None:
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="ssh-hfss",
+            eda="ansys-electronics-desktop",
+            kind="ssh",
+            host="lab-gpu",
+            command=("python3", "-m", "ansysem_agent_bridge", "runtime", "serve"),
+        )
+    )
+    attempts: list[str] = []
+    outcomes = iter([False, True])
+
+    def _flaky_writer(text: str) -> bool:
+        attempts.append(text)
+        return next(outcomes)
+
+    stub = _StubTransport(["", "abc123", "abc123", "abc123"])
+    control = ControlPlane(
+        reg,
+        state_dir=tmp_path,
+        transport_factory=lambda _s: stub,
+        clipboard_writer=_flaky_writer,
+    )
+    try:
+        # Tick 1 seeds empty baseline on a fresh remote host.
+        assert control.mirror_remote_clipboard_once() == []
+
+        # Tick 2 sees abc123, clipboard is locked -> fails without consuming abc123.
+        first = control.mirror_remote_clipboard_once()
+        assert len(first) == 1
+        assert first[0]["id"] == "abc123"
+        assert first[0]["clipboard_written"] is False
+        assert len(attempts) == 1
+
+        # Tick 3 retries abc123, succeeds, and advances _seen_latest_ids.
+        second = control.mirror_remote_clipboard_once()
+        assert len(second) == 1
+        assert second[0]["id"] == "abc123"
+        assert second[0]["clipboard_written"] is True
+        assert len(attempts) == 2
+
+        # Tick 4 sees the already-mirrored abc123 and skips it.
+        assert control.mirror_remote_clipboard_once() == []
+        assert len(attempts) == 2
+    finally:
+        control.close()
+
+
+def test_local_context_dir_ingestion_refreshes_replaced_same_id_file(tmp_path: Path) -> None:
+    import os
+
+    ctx_dir = tmp_path / "local-contexts"
+    ctx_dir.mkdir()
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    control = ControlPlane(reg, state_dir=tmp_path / "state", local_context_dirs=[ctx_dir])
+    try:
+        first = _ctx("abc123", host="local-win")
+        first["label"] = "HFSS · PatchAnt · Port1"
+        first["branch_items"] = ["Port1"]
+        target = ctx_dir / "abc123.json"
+        tmp1 = ctx_dir / ".abc123.1.tmp"
+        tmp1.write_text(json.dumps(first), encoding="utf-8")
+        os.replace(tmp1, target)
+
+        assert control._ingest_local_context_dirs() == 1
+        cached1 = control.contexts.get("abc123")
+        assert cached1 is not None
+        assert cached1["branch_items"] == ["Port1"]
+
+        # Atomically replace the same <id>.json with updated details (even same byte size).
+        updated = _ctx("abc123", host="local-win")
+        updated["label"] = "HFSS · PatchAnt · Port2"
+        updated["branch_items"] = ["Port2"]
+        tmp2 = ctx_dir / ".abc123.2.tmp"
+        tmp2.write_text(json.dumps(updated), encoding="utf-8")
+        os.replace(tmp2, target)
+
+        assert control._ingest_local_context_dirs() == 1
+        cached2 = control.contexts.get("abc123")
+        assert cached2 is not None
+        assert cached2["branch_items"] == ["Port2"]
+        assert cached2["label"] == "HFSS · PatchAnt · Port2"
+
+        # No-op when unchanged.
+        assert control._ingest_local_context_dirs() == 0
+    finally:
+        control.close()

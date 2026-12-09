@@ -182,7 +182,8 @@ class ControlPlane:
             self._local_context_dirs = _default_local_bridge_context_dirs()
         else:
             self._local_context_dirs = ()
-        self._local_dir_state: dict[str, tuple[int, int]] = {}
+        self._local_dir_state: dict[str, tuple[int, int, int, int, int]] = {}
+        self._local_file_state: dict[str, tuple[int, int, int]] = {}
         self._local_ingest_lock = threading.RLock()
 
     def close(self) -> None:
@@ -338,7 +339,7 @@ class ControlPlane:
         return None
 
     def _ingest_local_context_dirs(self, *, max_per_dir: int = 25) -> int:
-        """Ingest newly written local ADS, AnsysEM, and Virtuoso JSONs with O(1) stat gating."""
+        """Ingest newly written or updated local bridge JSONs with O(1) stat gating."""
         if not self._local_context_dirs:
             return 0
         ingested = 0
@@ -351,38 +352,60 @@ class ControlPlane:
                     continue
                 if not root.is_dir():
                     continue
-                files: list[tuple[int, Path]] = []
-                # Fast mtime + entry count check before reading JSON files.
+                files: list[tuple[int, int, int, Path]] = []
+                max_file_mtime = 0
+                total_size = 0
+                ino_xor = 0
                 try:
-                    entries = [p for p in root.iterdir() if p.is_file() and p.suffix == ".json"]
+                    with os.scandir(root) as it:
+                        for entry in it:
+                            if not entry.name.endswith(".json"):
+                                continue
+                            try:
+                                if not entry.is_file():
+                                    continue
+                                fst = entry.stat()
+                            except OSError:
+                                continue
+                            mtime_ns = int(fst.st_mtime_ns)
+                            size = int(fst.st_size)
+                            ino = int(getattr(fst, "st_ino", 0) or 0)
+                            if mtime_ns > max_file_mtime:
+                                max_file_mtime = mtime_ns
+                            total_size += size
+                            ino_xor ^= ino
+                            files.append((mtime_ns, size, ino, Path(entry.path)))
                 except OSError:
                     continue
-                dir_sig = (int(st.st_mtime_ns), len(entries))
+                dir_sig = (int(st.st_mtime_ns), len(files), max_file_mtime, total_size, ino_xor)
                 if self._local_dir_state.get(key) == dir_sig:
                     continue
-                for item in entries:
-                    with contextlib.suppress(OSError):
-                        files.append((int(item.stat().st_mtime_ns), item))
-                files.sort(key=lambda pair: pair[0], reverse=True)
-                for _, path in files[:max_per_dir]:
-                    cid = path.stem.strip().lower()
-                    if self.contexts.get(cid) is not None:
+                files.sort(key=lambda item: item[0], reverse=True)
+                for mtime_ns, size, ino, path in files[:max_per_dir]:
+                    file_key = str(path)
+                    file_sig = (mtime_ns, size, ino)
+                    if self._local_file_state.get(file_key) == file_sig:
                         continue
                     try:
                         raw = json.loads(path.read_text(encoding="utf-8"))
                     except (OSError, ValueError):
                         continue
                     if not isinstance(raw, Mapping) or raw.get("schema") != CONTEXT_REF_SCHEMA:
+                        self._local_file_state[file_key] = file_sig
                         continue
                     conn_id = str(raw.get("connection_id") or "")
                     if not conn_id:
                         conn_id = self._infer_local_connection_id(str(raw.get("eda") or "")) or ""
+                    cid = str(raw.get("id") or path.stem).strip().lower()
+                    existing = self.contexts.get(cid)
                     try:
                         stored = self.contexts.upsert(raw, connection_id=conn_id)
                     except Exception:
                         continue
-                    ingested += 1
-                    self.events.publish("context.captured", stored)
+                    self._local_file_state[file_key] = file_sig
+                    if existing != stored:
+                        ingested += 1
+                        self.events.publish("context.captured", stored)
                 self._local_dir_state[key] = dir_sig
         if ingested > 0:
             with self._recent_cache_lock:
@@ -1333,7 +1356,8 @@ class ControlPlane:
             with self._clipboard_lock:
                 first_seen = spec.connection_id not in self._seen_latest_ids
                 prev = self._seen_latest_ids.get(spec.connection_id)
-                self._seen_latest_ids[spec.connection_id] = latest_id
+                if first_seen:
+                    self._seen_latest_ids[spec.connection_id] = latest_id
             if first_seen or latest_id == prev:
                 continue
 
@@ -1361,6 +1385,9 @@ class ControlPlane:
             if self._clipboard_writer is not None:
                 with contextlib.suppress(Exception):
                     written = bool(self._clipboard_writer(copy_text))
+            if self._clipboard_writer is None or written:
+                with self._clipboard_lock:
+                    self._seen_latest_ids[spec.connection_id] = latest_id
             entry = {
                 "connection_id": spec.connection_id,
                 "id": latest_id,
