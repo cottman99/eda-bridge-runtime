@@ -1324,6 +1324,10 @@ class ControlPlane:
                 if contexts and isinstance(contexts[0], Mapping):
                     latest_id = str(contexts[0].get("id") or "").strip().lower()
             if not latest_id:
+                # Seed empty baseline so the very first Copy for AI on a fresh remote host
+                # is mirrored immediately instead of being skipped as `first_seen`.
+                with self._clipboard_lock:
+                    self._seen_latest_ids.setdefault(spec.connection_id, "")
                 continue
 
             with self._clipboard_lock:

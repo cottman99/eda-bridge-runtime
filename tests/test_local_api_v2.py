@@ -66,7 +66,7 @@ class _StubTransport:
             return ResponseEnvelope(
                 request_id=envelope.request_id,
                 status="completed",
-                data={"contexts": [_ctx(cid)], "latest_id": cid},
+                data={"contexts": [_ctx(cid)] if cid else [], "latest_id": cid},
             )
         if op == "context.get":
             ids = envelope.payload.get("ids") or []
@@ -281,6 +281,42 @@ def test_opt_in_remote_clipboard_mirror_never_clobbers_on_first_tick(tmp_path: P
             "[HFSS@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fbb2222)"
         ]
         assert mirrored[0]["copy_link"] == copied[0]
+    finally:
+        control.close()
+
+
+def test_opt_in_remote_clipboard_mirror_captures_first_copy_on_fresh_remote_host(
+    tmp_path: Path,
+) -> None:
+    reg = ConnectionRegistry(tmp_path / "connections.json")
+    reg.upsert(
+        ConnectionSpec(
+            connection_id="ssh-virtuoso",
+            eda="cadence-virtuoso",
+            kind="ssh",
+            host="eda-linux",
+            command=("python3", "-m", "virtuoso_agent_bridge", "runtime", "serve"),
+        )
+    )
+    copied: list[str] = []
+    # Tick 1 sees an empty fresh server (""), Tick 2 sees the user's very first capture ("cc3333").
+    stub = _StubTransport(["", "cc3333"])
+    control = ControlPlane(
+        reg,
+        state_dir=tmp_path,
+        transport_factory=lambda _s: stub,
+        clipboard_writer=lambda text: copied.append(text) or True,
+    )
+    try:
+        assert control.mirror_remote_clipboard_once() == []
+        assert copied == []
+
+        mirrored = control.mirror_remote_clipboard_once()
+        assert len(mirrored) == 1
+        assert mirrored[0]["id"] == "cc3333"
+        assert copied == [
+            "[HFSS@lab-gpu · PatchAnt · Port1](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2Fcc3333)"
+        ]
     finally:
         control.close()
 

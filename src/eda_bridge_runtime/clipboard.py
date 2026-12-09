@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 
 _DEFAULT_MCP_SERVER_NAME = "eda-bridge-runtime"
@@ -139,6 +140,22 @@ def _run_clipboard_cmd(cmd: list[str], value: str) -> bool:
         return False
 
 
+def _open_clipboard_with_retry(
+    open_clipboard,
+    *,
+    attempts: int = 8,
+    retry_delay_seconds: float = 0.015,
+) -> bool:
+    """Retry Win32 OpenClipboard with brief backoff to survive transient clipboard locks."""
+    total = max(1, int(attempts))
+    for attempt in range(total):
+        if open_clipboard(None):
+            return True
+        if attempt + 1 < total and retry_delay_seconds > 0:
+            time.sleep(retry_delay_seconds)
+    return False
+
+
 def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
@@ -182,11 +199,7 @@ def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
         if cf_html:
             html_handle = _alloc_bytes(build_windows_cf_html(html))
 
-    opened = False
-    for _ in range(3):
-        if user32.OpenClipboard(None):
-            opened = True
-            break
+    opened = _open_clipboard_with_retry(user32.OpenClipboard)
     if not opened:
         kernel32.GlobalFree(handle)
         if html_handle:
