@@ -43,7 +43,33 @@ _RAW_EDA_DISPLAY_PREFIX: dict[str, str] = {
     "cadence-virtuoso": "Virtuoso",
     "ic": "Virtuoso",
     "virtuoso-ic": "Virtuoso",
+    "jlceda": "JLCEDA",
+    "jlceda-pro": "JLCEDA",
+    "easyeda": "JLCEDA",
+    "easyeda-pro": "JLCEDA",
+    "lceda": "JLCEDA",
+    "lceda-pro": "JLCEDA",
+    "jlceda-sch": "JLCEDA SCH",
+    "jlceda-pcb": "JLCEDA PCB",
+    "jlceda-lib": "JLCEDA LIB",
 }
+_JLCEDA_FAMILY: frozenset[str] = frozenset(
+    {
+        "jlceda",
+        "jlceda-pro",
+        "jlceda_pro",
+        "jlceda pro",
+        "lceda",
+        "lceda-pro",
+        "easyeda",
+        "easyeda-pro",
+        "easyeda_pro",
+        "easyeda pro",
+        "jlceda-sch",
+        "jlceda-pcb",
+        "jlceda-lib",
+    }
+)
 _VIRTUOSO_FAMILY: frozenset[str] = frozenset(
     {
         "virtuoso",
@@ -87,6 +113,14 @@ def _default_local_bridge_context_dirs() -> tuple[Path, ...]:
         virt_home = os.environ.get("VIRTUOSO_AGENT_HOME", "").strip()
         virt_root = Path(virt_home).expanduser() if virt_home else Path.home() / ".virtuoso-agent"
         dirs.append(virt_root / "contexts")
+
+    jlc_data = os.environ.get("JLCEDA_AGENT_DATA_DIR", "").strip()
+    if jlc_data:
+        dirs.append(Path(jlc_data).expanduser() / "contexts")
+    else:
+        jlc_home = os.environ.get("JLCEDA_AGENT_HOME", "").strip()
+        jlc_root = Path(jlc_home).expanduser() if jlc_home else Path.home() / ".jlceda-agent"
+        dirs.append(jlc_root / "contexts")
     return tuple(dirs)
 
 
@@ -103,6 +137,7 @@ def _eda_display_prefix(eda: str, *, host: str | None = None) -> str:
             "aedt": "AEDT",
             "ansysem": "AnsysEM",
             "virtuoso": "Virtuoso",
+            "jlceda": "JLCEDA",
         }
         head = mapping.get(short.lower(), short.upper() if short else "EDA")
     if host and str(host).strip():
@@ -294,6 +329,10 @@ class ControlPlane:
                 or (
                     (short in _VIRTUOSO_FAMILY or raw_eda in _VIRTUOSO_FAMILY)
                     and (spec_short in _VIRTUOSO_FAMILY or spec_raw in _VIRTUOSO_FAMILY)
+                )
+                or (
+                    (short in _JLCEDA_FAMILY or raw_eda in _JLCEDA_FAMILY)
+                    and (spec_short in _JLCEDA_FAMILY or spec_raw in _JLCEDA_FAMILY)
                 )
             ):
                 return spec.connection_id

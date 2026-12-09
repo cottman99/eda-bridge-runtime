@@ -55,7 +55,14 @@ def _allowed_origin(origin: str | None) -> str | None:
     parsed = urllib.parse.urlparse(origin)
     if parsed.scheme in {"dsh-app", "app"}:
         return origin
-    if parsed.scheme in {"http", "https"} and parsed.hostname in {"127.0.0.1", "localhost"}:
+    if parsed.scheme in {"http", "https"} and parsed.hostname in {
+        "127.0.0.1",
+        "localhost",
+        "pro.lceda.cn",
+        "lceda.cn",
+        "pro.easyeda.com",
+        "easyeda.com",
+    }:
         return origin
     return None
 
@@ -434,11 +441,31 @@ class LocalAPIServer:
                         return
                     if path == "/v1/contexts":
                         if body.get("schema") == CONTEXT_REF_SCHEMA:
+                            copy_to_clipboard = bool(body.get("copy_to_clipboard", False))
+                            ctx_payload = {
+                                k: v for k, v in body.items() if k != "copy_to_clipboard"
+                            }
                             stored = outer.control.contexts.upsert(
-                                body, connection_id=body.get("connection_id")
+                                ctx_payload, connection_id=ctx_payload.get("connection_id")
                             )
-                            outer.control.events.publish("context.captured", stored)
-                            self._send_json(200, stored)
+                            copy_link = (
+                                format_copy_link(
+                                    str(stored.get("id") or ""),
+                                    str(stored.get("label") or stored.get("uri") or "EDA"),
+                                )
+                                if stored.get("id")
+                                else str(stored.get("markdown") or "")
+                            )
+                            copied = False
+                            if copy_to_clipboard and copy_link:
+                                copied = write_local_clipboard(copy_link)
+                            response_payload = {
+                                **stored,
+                                "copy_link": copy_link,
+                                "clipboard_copied": copied,
+                            }
+                            outer.control.events.publish("context.captured", response_payload)
+                            self._send_json(200, response_payload)
                             return
                         refs = body.get("refs")
                         if refs is None:
@@ -481,6 +508,7 @@ class LocalAPIServer:
                                 ads_roots=list(body.get("ads_roots") or ()),
                                 ansysem_roots=list(body.get("ansysem_roots") or ()),
                                 virtuoso_roots=list(body.get("virtuoso_roots") or ()),
+                                jlceda_roots=list(body.get("jlceda_roots") or ()),
                                 verify=bool(body.get("verify", True)),
                             )
                         elif kind == "ssh":
