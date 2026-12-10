@@ -127,10 +127,10 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 | 软件包 | 定位 | 支持平台与核心能力 |
 | :--- | :--- | :--- |
 | **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a4`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、持久化三模式 `save_policy`、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
-| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a4`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · 18+10 原理图/符号右键、Layout L/XL/EXL Menu Builder、Maestro History/Results 钩子、`0o600` UDS IPC、Spectre/OCEAN |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a4`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a4`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a4`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接 | Windows、macOS 与 Linux · **V4.1.126+ 实机验证** + **EDA v5** 46 处原生右键 Day-0 自动解锁 · 双模（`eda://c/…` 卡片 + 零依赖 `jlc-ext.com` 语义块）、原理图/PCB/立创库捕获、`lceda-pro doc api` 与无头隔离检查 |
+| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a4`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · [能力与版本边界矩阵](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a4`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · [能力与版本边界矩阵](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a4`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**、PyAEDT 与 PyEDB · [能力与版本边界矩阵](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a4`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接 | Windows、macOS 与 Linux · **V4.1.126+ 实机验证** + **EDA v5** Day-0 就绪 · [能力与版本边界矩阵](https://github.com/cottman99/jlceda-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
