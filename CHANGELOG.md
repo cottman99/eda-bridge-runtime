@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a4 - 2026-12-10
+
+- **Bilingual README alignment & stale benchmark removal**: Align `README.md` and `README.zh-CN.md` with `v0.6.0a4` architecture (`save_policy`, retired programmatic `eda.rollback`, streamlined `/ui`, 4 companion bridges including JLCEDA Pro) and remove outdated pre-v0.6.0a4 performance baselines and official MCP comparisons pending re-benchmarking.
+
 ## 0.6.0a3 - 2026-12-10
 
 - **O(1) `JobStore` events & honest job statuses**: Add `(job_id, cursor)` composite index, denormalized `worker_pid`/`latest_progress_json`/`last_cursor` (with `BEGIN IMMEDIATE` migration), stop full-history scans on `record_event` / `job.status`, and preserve honest `queued`/`running`/`cancellation_requested` statuses.

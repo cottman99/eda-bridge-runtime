@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Keysight ADS、Ansys HFSS、Cadence Virtuoso 或嘉立创 EDA 专业版（JLCEDA Pro）内一键 <em>Copy for AI</em>，粘贴一条紧凑 <code>eda://c/…</code> 短链接到任意 AI 对话框——本地与远程多窗口自由混排，默认直连当前工程、纯编辑可撤销，是否隔离留底完全由你决定。</strong>
+  <strong>在 Keysight ADS、Ansys HFSS、Cadence Virtuoso 或嘉立创 EDA 专业版（JLCEDA Pro）内一键 <em>Copy for AI</em>，粘贴一条紧凑 <code>eda://c/…</code> 短链接到任意 AI 对话框——本地与远程多窗口自由混排，默认直连当前工程、支持可配置 <code>save_policy</code> 存盘策略，是否隔离留底完全由你决定。</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
   <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="在一条对话中混用本地 Keysight ADS 与远程 SSH Ansys HFSS 原生行内胶囊" width="820">
 </p>
 
-**EDA Bridge Runtime（`v0.6.0a1`）** 是开源的 **MCP 服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **Windows、macOS 或 Linux** 主控端上的 **11 款实机核验 AI 客户端**（涵盖 **Codex Desktop & VS Code**、**DeepSeek Harness**、**Claude Desktop / Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat** 等）安全连接至 **Windows / Linux** 宿主机上的 **Keysight ADS**、**Ansys Electronics Desktop（AEDT）** 与 **Cadence Virtuoso / Maestro / ViVA / Spectre**。
+**EDA Bridge Runtime（`v0.6.0a4`）** 是开源的 **MCP 服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **Windows、macOS 或 Linux** 主控端上的 **11 款实机核验 AI 客户端**（涵盖 **Codex Desktop & VS Code**、**DeepSeek Harness**、**Claude Desktop / Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat** 等）安全连接至 **Windows / macOS / Linux** 宿主机上的 **Keysight ADS**、**Ansys Electronics Desktop（AEDT）**、**Cadence Virtuoso / Maestro / ViVA / Spectre** 与 **嘉立创 EDA 专业版（JLCEDA Pro）**。
 
 告别 EDA 内弹窗与暂存队列——整个 EDA 界面只保留**一个 `Copy for AI` 动作**（或在 AI 对话框里直接输入 **`@`** 实时检索在线会话与最近捕获），私有 PDK、工程与官方文档始终留在 EDA 宿主机本地。
 
@@ -32,14 +32,14 @@
 flowchart LR
     A["1. 在 ADS / HFSS / Virtuoso 中框选对象\n右键点击 Copy for AI (<=50 ms)"] -->|"原子落盘 JSON +\n原生胶囊链接 +\nlist_changed 实时推送"| B["2. 在任意 AI 对话框粘贴或 @\n11 款实测客户端点亮卡片 / 胶囊 / @ 补全"]
     B -->|"5 个 MCP 工具 + openai/mentions\nMCP Resources (eda://c/{id}, eda://live/{conn})"| C["3. Protocol v2 双通道运行时\n快通道(文档/上下文/任务) + 执行通道"]
-    C --> D["只读检查 Inspect\n直接实时修改 (Undo/分支)\n零复制后台求解 / 按需隔离副本"]
+    C --> D["只读检查 Inspect\n直接实时修改 (save_policy)\n零复制后台求解 / 按需隔离副本"]
 ```
 
 | 步骤 | 工程师操作 | 底层执行机制 |
 | :--- | :--- | :--- |
 | **1. 捕获** | 在 ADS、AEDT 或 Virtuoso 中框选器件/几何/工程树，右键点击 **`Copy for AI`** | 本地生成紧凑短 ID，原子写入 `eda.context-ref/v1`（`<= 50 ms`，零 SDK 冷导入），复制 `[Label](mcp-resource://eda-bridge-runtime/eda%3A%2F%2Fc%2F<id>)` 并附带安全回退 HTML 片段，同时推送 `notifications/resources/list_changed` |
 | **2. 组合** | 在对话框中自由粘贴多条链接，或输入 **`@`** 选取在线会话（`eda://live/…`）与近期捕获 | **Codex App & VS Code**：两步 **`@` → `EDA Bridge Runtime`** 与 **`Ctrl+V` 粘贴**均零插件直出可点击 `resourceMention` 卡片；**DeepSeek Harness**：一步 **`@`** 与 **`Ctrl+V` 粘贴**均秒变蓝色行内胶囊；**Claude / Gemini / OpenCode / VS Code Chat** 自动发现实时 **MCP Resources** |
-| **3. 执行** | 让 Agent 查文档、读参数、微调原理图/版图，或后台跑电路/EM 扫描 | 只读 `eda.inspect`、默认直连当前工程 `eda.run(mode="live")`（单步 `Ctrl+Z` / `Undo`，绝不隐式存盘）、零复制后台原位求解 `mode="background"`，或显式按需的有界隔离副本 `mode="copy_solve"` |
+| **3. 执行** | 让 Agent 查文档、读参数、微调原理图/版图，或后台跑电路/EM 扫描 | 只读 `eda.inspect`、默认直连当前工程 `eda.run(mode="live")`（受持久化 `save_policy` 管控：`user_approval` / `agent_decided` / `auto_save`）、零复制后台原位求解 `mode="background"`，或显式按需的有界隔离副本 `mode="copy_solve"` |
 
 ---
 
@@ -122,21 +122,21 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 
 ## 生态组件与实机核验客户端矩阵
 
-### 配套厂商 Bridge（Protocol v2 — `v0.6.0a1`）
+### 配套厂商 Bridge（Protocol v2 — `v0.6.0a4`）
 
 | 软件包 | 定位 | 支持平台与核心能力 |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a1`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
-| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a1`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · 18+10 原理图/符号右键、Layout L/XL/EXL Menu Builder、Maestro History/Results 钩子、`0o600` UDS IPC、Spectre/OCEAN |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a1`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a1`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a1`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接 | Windows、macOS 与 Linux · **V4.1.126+ 实机验证** + **EDA v5** 46 处原生右键 Day-0 自动解锁 · 双模（`eda://c/…` 卡片 + 零依赖 `jlc-ext.com` 语义块）、原理图/PCB/立创库捕获、`lceda-pro doc api` 与无头隔离检查 |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a4`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、持久化三模式 `save_policy`、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
+| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a4`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · 18+10 原理图/符号右键、Layout L/XL/EXL Menu Builder、Maestro History/Results 钩子、`0o600` UDS IPC、Spectre/OCEAN |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a4`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · 原理图/版图、DDS、Momentum EM（`adsMomWrapper` + `inspect_citi`） |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a4`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**（`.aedt`+`.aedb`）、通用 PyAEDT 与离线 PyEDB |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a4`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接 | Windows、macOS 与 Linux · **V4.1.126+ 实机验证** + **EDA v5** 46 处原生右键 Day-0 自动解锁 · 双模（`eda://c/…` 卡片 + 零依赖 `jlc-ext.com` 语义块）、原理图/PCB/立创库捕获、`lceda-pro doc api` 与无头隔离检查 |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
 以下每一行均基于本机已安装客户端二进制/前端源码与实机协议核验结果整理：
 
-| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.6.0a1`） | 推荐 `EDA_COPY_LINK_FORMAT` |
+| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.6.0a4`） | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
 | **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
@@ -169,10 +169,10 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 
 ```console
 # 1. 选一条安装对应 Bridge（--include-deps 同时提供 eda-runtime 命令）
-pipx install --include-deps "ads-agent-bridge==0.6.0a1"
-pipx install --include-deps "ansysem-agent-bridge==0.6.0a1"
+pipx install --include-deps "ads-agent-bridge==0.6.0a4"
+pipx install --include-deps "ansysem-agent-bridge==0.6.0a4"
 # Cadence Virtuoso（Linux 宿主机）：
-pipx install --include-deps "virtuoso-agent-bridge==0.6.0a1"
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a4"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
 virtuoso-agent setup --with-libmgr   # 和/或：ads-agent setup / ansysem-agent setup
@@ -190,12 +190,12 @@ eda-runtime doctor --probe
 2. **主控电脑**：创建并激活一个 Python 虚拟环境。将 Runtime 和所需厂商 Bridge 装在**同一个环境**中，`connect` 会从这里打包 SSH Worker。下面以 Virtuoso 为例。
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a1" "virtuoso-agent-bridge==0.6.0a1"
+python -m pip install "eda-bridge-runtime==0.6.0a4" "virtuoso-agent-bridge==0.6.0a4"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 ```
 
-ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge==0.6.0a1` 或 `ansysem-agent-bridge==0.6.0a1`。将 `:2` 换成 EDA 会话的 X11 Display。若 SSH 自动发现未选中合适的 Python，可在 `connect` 后加 `--remote-python /path/to/python3.11`。
+ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a4` 换成 `ads-agent-bridge==0.6.0a4` 或 `ansysem-agent-bridge==0.6.0a4`。将 `:2` 换成 EDA 会话的 X11 Display。若 SSH 自动发现未选中合适的 Python，可在 `connect` 后加 `--remote-python /path/to/python3.11`。
 
 在 `doctor` 的 JSON 中确认对应连接的 `reachable` 为 `true`，并查看 `bridge_version`。
 
@@ -227,49 +227,16 @@ ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge
 | **工具** | `eda.context` | 只读解析 `eda://c/<id>`、`eda://live/<conn>`、`mcp-resource://…` 与 `@server:eda://…` 引用；支撑 Codex `openai/mentions` `@` 检索（`query`）、近期捕获（`recent`）、连接列表（`connections`）及可选实时设计清单。 |
 | **工具** | `eda.docs` | 查询宿主机本地同版本官方文档（`query`/`get`/`status`）与静态 AST Python SDK 签名（`symbol`），私有文档绝不出宿主机。 |
 | **工具** | `eda.inspect` | 针对绑定实时会话执行严格只读的官方 ADS/AEDT Python 或 Virtuoso SKILL 检查（零磁盘写入、零撤销栈污染）。 |
-| **工具** | `eda.run` | `mode="live"`（默认，兼容别名 `"live_patch"`：直连当前工程修改，原生撤销或 `branch_name` 分支保护，绝不隐式存盘）、`mode="background"`（零复制后台原位求解并返回 `job_id`），或显式按需 `mode="copy_solve"`（在受管 `<agent_home>/isolated_runs/` 有界副本上求解）。 |
-| **工具** | `eda.job` | 持久化任务管理：`status`、`wait`、`cancel`（清理隔离求解器完整进程树）与按 `patch_id` 执行 `rollback`。 |
+| **工具** | `eda.run` | `mode="live"`（默认，兼容别名 `"live_patch"`：直连当前工程修改，受持久化 `save_policy` 管控：`user_approval` 默认 / `agent_decided` / `auto_save`）、`mode="background"`（零复制后台原位求解并返回 `job_id`），或显式按需 `mode="copy_solve"`（在受管 `<agent_home>/isolated_runs/` 有界副本上求解）。 |
+| **工具** | `eda.job` | 持久化任务状态与取消：`status`、`wait`、`cancel`（清理隔离求解器完整进程树）。通用程序化 `rollback` 已退役（返回 `unsupported_operation`）。 |
 | **Resources** | `eda://c/{id}`、`eda://live/{connection}`、`eda://recent`、`eda://connections` | 标准 MCP `resources/list`、`resources/templates/list`、`resources/read`，以及新捕获落盘时实时推送 `notifications/resources/list_changed`。 |
 
 ### 底层架构精要
 
-- **Protocol v2 双通道无阻塞传输（`eda-bridge.protocol/v2`）**：将 13 个规范操作拆分为独立**快通道**（`bridge.info`、`context.list`、`context.get`、`docs.*`、`job.status`、`job.cancel`）与**执行通道**（`eda.inspect`、`eda.live_patch`、`eda.copy_solve`、`eda.rollback`），扁平 `eda-runtime.response/v2` 响应包确保 EM/电路仿真运行期间查询文档与上下文仍保持毫秒级响应。
+- **Protocol v2 双通道无阻塞传输（`eda-bridge.protocol/v2`）**：将规范操作拆分为独立**快通道**（`bridge.info`、`context.list`、`context.get`、`docs.*`、`job.status`、`job.cancel`）与**执行通道**（`eda.inspect`、`eda.live_patch`、`eda.copy_solve`；`eda.rollback` 已退役并返回 `unsupported_operation`），扁平 `eda-runtime.response/v2` 响应包确保 EM/电路仿真运行期间查询文档与上下文仍保持快速响应。
+- **持久化三模式 `save_policy`**：支持通过 `eda-runtime config`、HTTP API 或 `/ui` 按全局或单连接配置（`user_approval` 默认不自动存盘；`agent_decided` 由 Agent 决定存盘时机；`auto_save` 在支持的桥接上自动保存已验证修改）。
 - **纯标准库 Worker Kernel**：SSH 远程分发包仅包含 25 个纯标准库 `eda_bridge_runtime.kernel` 模块，彻底剔除远端无关的 UI、MCP 与客户端冗余。
 - **零弹窗单动作人因设计**：每个受支持的 EDA 仅保留一个极速 `Copy for AI` 动作（`<= 50 ms`，零弹窗与暂存队列），依托标准 MCP Resources 与用户显式掌控的隔离边界。
-
----
-
-## 实测性能基线
-
-> **范围说明：** 以下数据均来自公开合成测试工程的有界实测（[public-readme-data-v1.json](evals/public-readme-data-v1.json)），不构成通用厂商速度排名。
-
-### 受监管实时修改延迟（已绑定实时会话，支持即时回滚）
-
-![ADS 与 AEDT 受监管实时修改延迟实测](docs/assets/readme/supervised-live-edit-latency.png)
-
-| 已验收实时操作 | ADS 2026 Update 2.1 | AEDT 2026 R1 |
-| :--- | ---: | ---: |
-| 热态参数修改 | **93–187 ms** | **296–453 ms** |
-| 新建对象 + 立即回读校验 | 253 ms | 937 ms |
-| 精确幂等重放（零重复对象） | 3 ms | 12 ms |
-| 局部补丁回滚（零隐式保存） | 21 ms | 204 ms |
-
-<details>
-<summary><strong>历史端到端验收基线（2026-08-30 冻结基线 &amp; ADS 2027 对比）</strong></summary>
-
-![ADS 与 HFSS 完整流程中 Agent 耗时与 Bridge+EDA 实际耗时拆分](docs/assets/readme/runtime-complete-workflow-time.png)
-
-| 端到端链路（2026-08-30 冻结基线） | Codex 总耗时 / Bridge+EDA | 对比客户端总耗时 / Bridge+EDA |
-| :--- | ---: | ---: |
-| ADS 建电路 → 仿真 → 双页 DDS（6 器件，31 有效行） | **40.594 s** / **5.157 s** | **36.953 s** / **5.157 s** |
-| HFSS 3D Layout → 求解 → 原生报告（5 频点 1–5 GHz） | 242.657 s / 209.360 s | 229.328 s / 202.641 s |
-
-![六项有界重复 EDA 测试中的客户端耗时分布](docs/assets/readme/codex-pi-bounded-tests.png)
-
-- 完整测试方法与边界说明：[2026-08-30 基线总结](evals/BASELINE_2026-08-30_CODEX_PI_SUMMARY.md) · [图表生成脚本](scripts/render_public_readme_charts.py)。
-- 另一次 2026-09-01 ADS 2027 回归对比中，Runtime MCP + Skills 综合通过 **22/24**（知识检索 **18/18**；受监管原生执行中位 `2.379 s`），对比官方 ADS MCP 综合 **18/24**（无头 AC 执行 **6/6**）（[审计明细](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/BENCHMARK_ADS2027_HEADLESS_AC.md)）。
-
-</details>
 
 ---
 
@@ -282,7 +249,7 @@ ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge
 
 <details>
 <summary><strong>2. AI 会悄悄覆盖或损坏我当前打开的 ADS 原理图或 HFSS 工程吗？</strong></summary>
-<p>只读检查走严格只读的 <code>eda.inspect</code>；纯编辑修改（<code>eda.run(mode="live")</code>）走原生 <code>Ctrl+Z</code> / <code>Undo</code> 且桥接层绝不替你自动存盘。但在原位启动求解（<code>mode="background"</code>）时，会遵循各 EDA 自身的原生落盘行为（ADS 生成网表/仿真与 HFSS <code>Analyze</code> 会保存工程或更新磁盘上的仿真结果）。由于 EDA 层次化结构（cellview、cell、testbench 引用、共享衬底、工程级 <code>$var</code>）不存在统一的“自动分支”语义，桥接层绝不替你乱猜或静默拷贝几 GB 工程——需要保护已有高耗时场解/数据时，请先在 ADS/AEDT 内切好副本再点 <code>Copy for AI</code>，或明确口头要求使用 <code>branch_name</code> / <code>mode="copy_solve"</code>。</p>
+<p>只读检查走严格只读的 <code>eda.inspect</code>；纯编辑修改（<code>eda.run(mode="live")</code>）受持久化 <code>save_policy</code> 管控（默认 <code>user_approval</code>，绝不自动存盘；你也可以在 <code>/ui</code> 或 CLI 中按连接或全局切换为 <code>agent_decided</code> 或 <code>auto_save</code>）。在原位启动求解（<code>mode="background"</code>）时，会遵循各 EDA 自身的原生落盘行为（ADS 生成网表/仿真与 HFSS <code>Analyze</code> 会保存工程或更新磁盘上的仿真结果）。由于 EDA 层次化结构（cellview、cell、testbench 引用、共享衬底、工程级 <code>$var</code>）不存在统一的“自动分支”语义，桥接层绝不替你乱猜或静默拷贝几 GB 工程——需要保护已有高耗时场解/数据时，请先在 ADS/AEDT 内切好副本再点 <code>Copy for AI</code>，或明确要求使用 <code>mode="copy_solve"</code>。</p>
 </details>
 
 <details>
@@ -292,7 +259,7 @@ ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge
 
 <details>
 <summary><strong>4. 如何从 <code>v0.3.0a1</code> / <code>v0.4.0a1</code> 平滑升级？</strong></summary>
-<p>升级至 <code>0.6.0a1</code>（Protocol v2）后重新执行 <code>virtuoso-agent setup --with-libmgr</code>、<code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧版残留文件。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
+<p>升级至 <code>0.6.0a4</code>（Protocol v2）后重新执行 <code>virtuoso-agent setup --with-libmgr</code>、<code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧版残留文件。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
 </details>
 
 - **协议契约与 Schema**：[Protocol v2 规范](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)
