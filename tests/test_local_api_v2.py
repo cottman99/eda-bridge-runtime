@@ -149,7 +149,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
-        assert health["version"] == "0.6.0a3"
+        assert health["version"] == "0.6.0a4"
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:
