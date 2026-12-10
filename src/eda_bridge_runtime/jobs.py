@@ -45,18 +45,33 @@ class JobStore:
             CREATE TABLE IF NOT EXISTS jobs (
                 job_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
                 idempotency_key TEXT UNIQUE, state TEXT NOT NULL, request_json TEXT NOT NULL,
-                result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                worker_pid INTEGER, latest_progress_json TEXT, last_cursor INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS job_events (
                 cursor INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
                 timestamp TEXT NOT NULL, state TEXT NOT NULL, detail_json TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_job_events_job_cursor ON job_events(job_id, cursor);
             CREATE TABLE IF NOT EXISTS job_cancellations (
                 job_id TEXT PRIMARY KEY, purpose TEXT NOT NULL, requested_at TEXT NOT NULL
             );
             """
         )
-        self.connection.commit()
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(jobs)")}
+            for name, definition in (
+                ("worker_pid", "INTEGER"),
+                ("latest_progress_json", "TEXT"),
+                ("last_cursor", "INTEGER DEFAULT 0"),
+            ):
+                if name not in columns:
+                    self.connection.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
 
     def submit(self, request: RequestEnvelope) -> dict[str, Any]:
         request.require_idempotency()
@@ -81,7 +96,8 @@ class JobStore:
                     self.connection.commit()
                     return self._job(existing)
             self.connection.execute(
-                "INSERT INTO jobs VALUES (?, ?, ?, 'queued', ?, NULL, ?, ?)",
+                "INSERT INTO jobs (job_id, request_id, idempotency_key, state, request_json, "
+                "result_json, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, NULL, ?, ?)",
                 (
                     job_id,
                     request.request_id,
@@ -126,11 +142,53 @@ class JobStore:
             self._event(job_id, state, detail or {})
         return self.get(job_id)
 
-    def _event(self, job_id: str, state: str, detail: dict[str, Any]) -> None:
-        self.connection.execute(
+    def _event(self, job_id: str, state: str, detail: dict[str, Any]) -> dict[str, Any]:
+        timestamp = utc_now()
+        detail = redact(detail)
+        cursor = self.connection.execute(
             "INSERT INTO job_events (job_id, timestamp, state, detail_json) VALUES (?, ?, ?, ?)",
-            (job_id, utc_now(), state, json.dumps(redact(detail), sort_keys=True)),
+            (job_id, timestamp, state, json.dumps(detail, sort_keys=True)),
         )
+        self.connection.execute(
+            "UPDATE jobs SET last_cursor = ? WHERE job_id = ?", (cursor.lastrowid, job_id)
+        )
+        event = detail.get("event")
+        if event == "worker.started":
+            self.connection.execute(
+                "UPDATE jobs SET worker_pid = ? WHERE job_id = ?", (detail["pid"], job_id)
+            )
+        elif event == "worker.spawned" and state == "queued":
+            # Duplicate queued spawns have multiple potential owners. Keep the
+            # event fallback until worker.started establishes the actual owner.
+            self.connection.execute(
+                """UPDATE jobs SET worker_pid = CASE
+                    WHEN worker_pid IS NULL AND NOT EXISTS (
+                        SELECT 1 FROM job_events WHERE job_id = ? AND cursor < ?
+                        AND json_extract(detail_json, '$.event') = 'worker.spawned'
+                    ) THEN ? ELSE NULL END WHERE job_id = ?""",
+                (job_id, cursor.lastrowid, detail["pid"], job_id),
+            )
+        if event == "job.progress":
+            self.connection.execute(
+                "UPDATE jobs SET latest_progress_json = ? WHERE job_id = ?",
+                (json.dumps(detail.get("progress"), sort_keys=True), job_id),
+            )
+        return {
+            "cursor": cursor.lastrowid,
+            "timestamp": timestamp,
+            "state": state,
+            "detail": detail,
+        }
+
+    def latest_progress(self, job_id: str) -> Any:
+        """Read one legacy progress event without materializing event history."""
+        row = self.connection.execute(
+            """SELECT detail_json FROM job_events WHERE job_id = ?
+            AND json_extract(detail_json, '$.event') = 'job.progress'
+            ORDER BY cursor DESC LIMIT 1""",
+            (job_id,),
+        ).fetchone()
+        return json.loads(row["detail_json"]).get("progress") if row else None
 
     def get(self, job_id: str) -> dict[str, Any]:
         row = self.connection.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
@@ -206,56 +264,61 @@ class JobStore:
         )
 
     def record_event(self, job_id: str, detail: dict[str, Any]) -> dict[str, Any]:
-        row = self.connection.execute(
-            "SELECT state FROM jobs WHERE job_id = ?", (job_id,)
-        ).fetchone()
-        if row is None:
-            raise KeyError(job_id)
+        self.connection.execute("BEGIN IMMEDIATE")
         with self.connection:
-            self._event(job_id, str(row["state"]), detail)
-        return self.events(job_id)[-1]
+            row = self.connection.execute(
+                "SELECT state FROM jobs WHERE job_id = ?", (job_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            return self._event(job_id, str(row["state"]), detail)
 
-    def recover_orphans(self) -> list[dict[str, Any]]:
-        """Mark jobs whose recorded detached worker no longer exists."""
+    def _worker_pids(self, job: dict[str, Any]) -> list[int]:
+        if job["worker_pid"] is not None:
+            return [int(job["worker_pid"])]
+        event_name = "worker.started" if job["state"] == "running" else "worker.spawned"
+        pids = [
+            int(event["detail"]["pid"])
+            for event in self.events(job["job_id"])
+            if event["detail"].get("event") == event_name
+        ]
+        return pids[-1:] if job["state"] == "running" else pids
+
+    def recover_orphans(self, job_id: str | None = None) -> list[dict[str, Any]]:
+        """Mark dead workers, taking a write lock only for recovery candidates."""
+        query = "SELECT * FROM jobs WHERE state IN ('queued', 'running')"
         rows = self.connection.execute(
-            "SELECT job_id, state FROM jobs WHERE state IN ('queued', 'running')"
+            query + (" AND job_id = ?" if job_id is not None else ""),
+            (job_id,) if job_id is not None else (),
         ).fetchall()
         recovered = []
         for row in rows:
-            job_id = str(row["job_id"])
+            current = self._job(row)
+            pids = self._worker_pids(current)
+            if not pids or any(pid_is_alive(pid) for pid in pids):
+                continue
+            current_id = current["job_id"]
             self.connection.execute("BEGIN IMMEDIATE")
             with self.connection:
-                current = self.get(job_id)
+                # Recheck after acquiring the lock: a worker may have started
+                # or completed since the initial read.
+                current = self.get(current_id)
                 if current["state"] not in {"queued", "running"}:
                     continue
-                events = self.events(job_id)
-                owners = [
-                    event["detail"]["pid"]
-                    for event in events
-                    if event["detail"].get("event") == "worker.started"
-                ]
-                pids = (
-                    owners[-1:]
-                    if current["state"] == "running"
-                    else [
-                        event["detail"]["pid"]
-                        for event in events
-                        if event["detail"].get("event") == "worker.spawned"
-                    ]
-                )
-                if not pids or any(pid_is_alive(int(pid)) for pid in pids):
+                pids = self._worker_pids(current)
+                if not pids or any(pid_is_alive(pid) for pid in pids):
                     continue
                 self.connection.execute(
                     "UPDATE jobs SET state = 'orphaned', updated_at = ? WHERE job_id = ?",
-                    (utc_now(), job_id),
+                    (utc_now(), current_id),
                 )
                 self._event(
-                    job_id, "orphaned", {"event": "worker.orphaned", "last_pid": int(pids[-1])}
+                    current_id, "orphaned", {"event": "worker.orphaned", "last_pid": pids[-1]}
                 )
-            recovered.append(self.get(job_id))
+            recovered.append(self.get(current_id))
             resources = LeaseStore(self.resource_path)
             try:
-                resources.mark_owner_uncertain(self.request(job_id).request_id)
+                resources.mark_owner_uncertain(self.request(current_id).request_id)
             finally:
                 resources.connection.close()
         return recovered
@@ -273,6 +336,11 @@ class JobStore:
             "state": row["state"],
             "request": redact(request),
             "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "worker_pid": row["worker_pid"],
+            "latest_progress": (
+                json.loads(row["latest_progress_json"]) if row["latest_progress_json"] else None
+            ),
+            "last_cursor": row["last_cursor"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

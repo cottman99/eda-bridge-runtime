@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0a3 - 2026-12-10
+
+- **O(1) `JobStore` events & honest job statuses**: Add `(job_id, cursor)` composite index, denormalized `worker_pid`/`latest_progress_json`/`last_cursor` (with `BEGIN IMMEDIATE` migration), stop full-history scans on `record_event` / `job.status`, and preserve honest `queued`/`running`/`cancellation_requested` statuses.
+- **Context deduplication & lazy `details`/`image_png_base64` projection**: Remove redundant `contexts_by_id` and duplicate live-session fields; add `include_details`/`include_images` on `eda.context`, `max_chars`/`refresh` on `eda.docs`, and `idempotency_key` on `eda.run`.
+- **Streamlined `/ui`, DSH idempotency & security hardening**: Retire the fragile `/ui` long-job dashboard (keeping `CONNECTIONS` + `save_policy` + `RECENT COPIES`), inject stable `idempotency_key` on DSH self-healing retries, `shlex.quote` SSH deploy paths, tighten Linux `0o700`/`O_CREAT|O_EXCL 0o600` token writes, and align HTTP `listChanged: false` & `doctor --probe` degraded status.
+
 ## 0.6.0a2 - 2026-12-09
 
 - **Retire fragile in-place programmatic rollback**: Remove `rollback` from the public `eda.job` MCP schema and `/ui` live-patch controls, returning explicit `unsupported_operation` on legacy `eda.rollback` calls so engineers rely on native EDA `Ctrl+Z`, un-saved memory edits, or explicit `branch_name` / `copy_solve` isolation.

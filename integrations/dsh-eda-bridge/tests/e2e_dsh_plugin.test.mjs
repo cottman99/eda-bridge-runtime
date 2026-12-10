@@ -571,7 +571,12 @@ test("lib/index.js integrates with loopback /v1/health + /mcp, exposes /api/eda-
     for (const [mcpName, pubName] of Object.entries(VNEXT_TOOLS)) {
       const tool = registeredTools.get(pubName);
       const out = await tool.execute({ probe: pubName });
-      assert.deepEqual(out.structuredContent, { tool: mcpName, args: { probe: pubName } });
+      const expectedArgs = { probe: pubName };
+      if (mcpName === "eda.run") {
+        assert.match(out.structuredContent.args.idempotency_key, /^dsh_/);
+        expectedArgs.idempotency_key = out.structuredContent.args.idempotency_key;
+      }
+      assert.deepEqual(out.structuredContent, { tool: mcpName, args: expectedArgs });
       assert.deepEqual(tool.output.render({}, out), [{ type: "text", text: `ok:${mcpName}` }]);
     }
 

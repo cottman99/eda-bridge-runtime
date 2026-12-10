@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1178,8 +1179,14 @@ def provision_ssh_host(
             },
         )
 
+    if not remote_lib or remote_lib.strip() in {"/", "~"}:
+        raise ProvisionError(
+            f"Refusing unsafe remote deploy directory: {remote_lib!r}",
+            error_code="invalid_remote_dir",
+        )
+    quoted_lib = shlex.quote(remote_lib)
     tar_bytes, bundle_meta = build_stdlib_bundle(extra_search_dirs=extra_search_dirs)
-    deploy_cmd = f"rm -rf '{remote_lib}' && mkdir -p '{remote_lib}' && tar -xzf - -C '{remote_lib}'"
+    deploy_cmd = f"rm -rf -- {quoted_lib} && mkdir -p -- {quoted_lib} && tar -xzf - -C {quoted_lib}"
     deploy_proc = _run_ssh(
         host,
         deploy_cmd,

@@ -230,7 +230,11 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
-                    "status": "ok",
+                    "status": (
+                        "degraded"
+                        if args.probe and any(c.get("reachable") is False for c in conns)
+                        else "ok"
+                    ),
                     "version": __version__,
                     "protocol": PROTOCOL_VERSION,
                     "runtime": RuntimeFacts(__version__).to_dict(),

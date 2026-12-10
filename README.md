@@ -62,7 +62,7 @@ flowchart LR
 | :--- | :--- | :---: |
 | **Local** ADS / HFSS / Virtuoso `Copy for AI` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
 | **`/ui` web console** `COPY` / `COPY LIVE` → `Ctrl+V` *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
-| **Remote SSH host** + local `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
+| **Remote SSH host** + local Windows `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **Clickable native card** | ✅ Yes |
 | **Type `@` → `EDA Bridge Runtime` → pick the top item** *(Windows / macOS / Linux)* | ✅ **Clickable native card** | ✅ Yes |
 | **Remote desktop (`mstsc` / RDP / VNC)** plain copy → `Ctrl+V` | ⚠️ **Plain Markdown link** *(RDP/VNC forwards plain text only and strips hidden HTML format)* | ✅ **Yes** (`eda.context` resolves it identically) |
 
@@ -93,16 +93,14 @@ flowchart LR
 
 Start the local loopback console with `eda-runtime serve` and open the printed `http://127.0.0.1:<port>/ui` URL (or click the green **`● EDA`** button in DeepSeek Harness):
 
-<p align="center">
-  <img src="docs/assets/readme/v05-runtime-console.png" alt="EDA Bridge Runtime /ui management web console showing status banner, Connections, Active Jobs and Patches, and Recent Copies" width="820">
-</p>
 
 | Console Panel / Control | What It Shows | Action Buttons & When to Use Them |
 | :--- | :--- | :--- |
-| **Header & Status Banner** (`ONLINE: ads-local, hfss-lab-gpu`) | Loopback runtime status & last probe/action result | **`REFRESH`** forces an immediate re-probe of all local/SSH connections, active jobs, and recent copies |
-| **`CONNECTIONS`** (`LOCAL` / `SSH`) | Registered local EDA installs and SSH remote hosts (`host`, `DISPLAY`, version, install path) | **`+ ADD LOCAL`** / **`+ ADD SSH`** (`user@host` + optional `DISPLAY :4`); **`COPY LIVE`** copies an `eda://live/<conn>` link; **`TEST`** probes live EDA windows; **`REMOVE`** unregisters the connection |
-| **`ACTIVE JOBS & PATCHES`** | Live SSE progress bars (`RUNNING 64%`, `Adaptive Pass 4 (DeltaS = 0.018)`) and completed live patches (`COMPLETED 100%`, `db_uu.Transaction · revert_unsaved ready`) | **`CANCEL`** cleanly terminates a running solve and reaps its solver PID tree; **`ROLLBACK`** reverts a completed live edit by `patch_id` |
+| **Header & Status Banner** (`ONLINE: ads-local, hfss-lab-gpu`) | Loopback runtime status & last probe/action result | **`REFRESH`** forces an immediate re-probe of all local/SSH connections and recent copies |
+| **`CONNECTIONS`** (`LOCAL` / `SSH`) | Registered local EDA installs and SSH remote hosts (`host`, `DISPLAY`, version, install path) | **`+ ADD LOCAL`** / **`+ ADD SSH`** (`user@host` + optional `DISPLAY :4`); **`COPY LIVE`** copies an `eda://live/<conn>` link; **`TEST`** probes live EDA windows; **`REMOVE`** unregisters the connection; **Save policy** switches `save_policy` |
 | **`RECENT COPIES`** | Newest `Copy for AI` snapshots (`eda://c/<id>`) aggregated across local and SSH hosts | **`COPY`** puts that capture's link on your local clipboard—especially handy for remote Linux SSH captures when `--mirror-remote-clipboard` is off |
+
+`/ui` focuses on connection management, `save_policy`, and RECENT COPIES. The Agent manages long-task status and cancellation through `eda.job`.
 
 ### 4. Real Native EDA Outputs (Unmodified Application Captures)
 
@@ -138,8 +136,8 @@ Each harness below was audited directly against its installed client bundle/bina
 
 | AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.6.0a1`) | Recommended `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ✅ **Clickable card** from local copy, `/ui` `COPY`, or `--mirror-remote-clipboard`; plain text over RDP/VNC still resolves cleanly via `eda.context` | `mcp-resource` *(default)* |
-| **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ✅ **Native card** from local copy, `/ui` `COPY`, or `--mirror-remote-clipboard`; plain text over RDP/VNC resolves via `eda.context` | `mcp-resource` *(default)* |
+| **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ✅ **Clickable card** from local copy, `/ui` `COPY`, or Windows `--mirror-remote-clipboard`; plain text over RDP/VNC still resolves cleanly via `eda.context` | `mcp-resource` *(default)* |
+| **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ✅ **Native card** from local copy, `/ui` `COPY`, or Windows `--mirror-remote-clipboard`; plain text over RDP/VNC resolves via `eda.context` | `mcp-resource` *(default)* |
 | **DeepSeek Harness (`DSH`)** (`0.2.2-rc.5+`) | One-step: **`@`** → top **`EDA`** group (`/v1/mentions`) | ✅ Blue inline chip + sent pill (`ReferenceChipNode`) | ✅ **Auto-collapses into blue inline chip immediately** (reads `text/plain` only; zero HTML side effect) | `mcp-resource` or `eda` |
 | **Claude Desktop** | **`+` / Connectors / `@`** attaches live **MCP Resources** (`eda://c/…`, `eda://live/…`) | ✅ Native MCP Resource attachment chip | Preserves full `[Label](mcp-resource://…)` text (zero ID loss); resolved cleanly by `eda.context` | `mcp-resource` or `eda` |
 | **Claude Code CLI** (`2.1+`) | **`@`** fuzzy-completes `@eda-bridge-runtime:eda://…` (`list_changed`) | ⚠️ Highlighted `@server:uri` + client auto-read | Plain text (`eda.context`); paste `@eda-bridge-runtime:eda://c/<id>` for client auto-read | `at` *(auto-read paste)* or `eda` |
@@ -199,7 +197,7 @@ For ADS or AEDT, replace `virtuoso-agent-bridge==0.6.0a1` with `ads-agent-bridge
 
 In the `doctor` JSON output, find your connection and check `reachable: true` and `bridge_version`.
 
-Optional: Run `eda-runtime serve` for the local `/ui` console. Add `--mirror-remote-clipboard` to opt in to SSH clipboard mirroring.
+Optional: Run `eda-runtime serve` for the local `/ui` console. Add `--mirror-remote-clipboard` to opt in to SSH clipboard mirroring. On macOS/Linux controllers, mirroring copies plain-text links; browser `/ui` COPY supports cross-platform `text/plain` + `text/html` cards.
 
 ### Connect Any MCP Client
 
@@ -277,7 +275,7 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 
 <details>
 <summary><strong>1. Do I need to run <code>eda-runtime serve</code> before using Claude Code, VS Code Copilot, Codex, or Cursor?</strong></summary>
-<p>No for local MCP stdio usage: your MCP host launches <code>eda-runtime mcp serve</code> automatically. Run <code>eda-runtime serve</code> only when you want the 240-LOC <code>/ui</code> console, Streamable HTTP <code>POST /mcp</code>, SSE <code>/v1/events</code>, or opt-in <code>--mirror-remote-clipboard</code>.</p>
+<p>No for local MCP stdio usage: your MCP host launches <code>eda-runtime mcp serve</code> automatically. Run <code>eda-runtime serve</code> only when you want the <code>/ui</code> console, Streamable HTTP <code>POST /mcp</code>, SSE <code>/v1/events</code>, or opt-in <code>--mirror-remote-clipboard</code>.</p>
 </details>
 
 <details>

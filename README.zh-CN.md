@@ -62,7 +62,7 @@ flowchart LR
 | :--- | :--- | :---: |
 | **本机** ADS / HFSS / Virtuoso 点 `Copy for AI` → `Ctrl+V` | ✅ **直接变可点击卡片** | ✅ 能 |
 | **`/ui` 管理网页**点 `COPY` / `COPY LIVE` → `Ctrl+V`（Windows / macOS / Linux 通用） | ✅ **直接变可点击卡片** | ✅ 能 |
-| **远端 SSH 服务器** + 本机开着 `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **直接变可点击卡片** | ✅ 能 |
+| **远端 SSH 服务器** + Windows 本机运行 `eda-runtime serve --mirror-remote-clipboard` → `Ctrl+V` | ✅ **直接变可点击卡片** | ✅ 能 |
 | **在 Codex 里打 `@` → 选 `EDA Bridge Runtime` → 选第一条**（Windows / macOS / Linux 通用） | ✅ **直接变可点击卡片** | ✅ 能 |
 | **远程桌面（`mstsc` / RDP / VNC）**直接复制回来 → `Ctrl+V` | ⚠️ **纯文本链接**（远程桌面只传纯文字，会自动扔掉隐藏格式信息） | ✅ **一样能正常用**（`eda.context` 自动解析） |
 
@@ -93,16 +93,16 @@ flowchart LR
 
 在终端执行 `eda-runtime serve` 后打开输出的本机环回地址 `http://127.0.0.1:<port>/ui`（或在 DeepSeek Harness 中直接点击绿色 **`● EDA`** 按钮）：
 
-<p align="center">
-  <img src="docs/assets/readme/v05-runtime-console.png" alt="EDA Bridge Runtime /ui 管理网页展示状态栏、Connections 连接管理、Active Jobs & Patches 活跃任务与 Recent Copies 最近复制" width="820">
-</p>
 
 | 网页区块 / 控件 | 展示的核心信息 | 按钮作用与使用时机 |
 | :--- | :--- | :--- |
-| **顶部标题栏与状态横幅**（如 `ONLINE: ads-local, hfss-lab-gpu`） | 当前运行时状态与最近一次探测/操作回执 | **`REFRESH`** 立即主动重探全部本机/SSH 连接、任务进度与最近捕获 |
+| **顶部标题栏与状态横幅**（如 `ONLINE: ads-local, hfss-lab-gpu`） | 当前运行时状态与最近一次探测/操作回执 | **`REFRESH`** 立即主动重探全部本机/SSH 连接与最近捕获 |
 | **`CONNECTIONS` 连接管理**（`LOCAL` / `SSH`） | 已注册的本机 EDA 与远程 SSH 宿主机（主机名、`DISPLAY`、EDA 版本与安装路径） | **`+ ADD LOCAL`** / **`+ ADD SSH`**（填 `user@host` 与可选 `DISPLAY :4`）；**`COPY LIVE`** 一键复制 `eda://live/<conn>` 链接；**`TEST`** 实测连通性与活跃 EDA 窗口；**`REMOVE`** 移除连接 |
-| **`ACTIVE JOBS & PATCHES` 活跃任务与补丁** | 实时 SSE 进度条（如 `RUNNING 64%`、`Adaptive Pass 4 (DeltaS = 0.018)`）及已完成的实时修改（`COMPLETED 100%`、`db_uu.Transaction · revert_unsaved ready`） | **`CANCEL`** 干净中止运行中的仿真并回收整个求解器进程树；**`ROLLBACK`** 按 `patch_id` 一键回滚对应的实时修改 |
 | **`RECENT COPIES` 最近复制** | 汇总本机与所有远程 SSH 宿主机最新的 `Copy for AI` 记录（`eda://c/<id>`） | **`COPY`** 一键把该条链接复制到当前电脑剪贴板——远程 Linux SSH 没开剪贴板镜像时尤其好用 |
+
+`/ui` 专注连接管理、`save_policy` 切换与 RECENT COPIES。长任务状态查询和取消由 Agent 通过 `eda.job` 管理。
+
+macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览器 `/ui` COPY 支持跨平台 `text/plain` + `text/html` 双 MIME 卡片。
 
 ### 4. 原生 EDA 软件实拍成果（未做外部重绘）
 
@@ -138,8 +138,8 @@ flowchart LR
 
 | AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.6.0a1`） | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
-| **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
+| **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
+| **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
 | **DeepSeek Harness（`DSH`）**（`0.2.2-rc.5+`） | 一步：**`@`** → 顶部 **`EDA`** 分组（`/v1/mentions`） | ✅ 蓝色行内胶囊 + 已发气泡卡片（`ReferenceChipNode`） | ✅ **立即自动折叠为蓝色行内胶囊**（仅读 `text/plain`，对伴随 HTML 零副作用） | `mcp-resource` 或 `eda` |
 | **Claude Desktop** | **`+` / Connectors / `@`** 直接挂载 **MCP Resources**（`eda://c/…`、`eda://live/…`） | ✅ 原生 MCP Resource 附件卡片 | 原样保留完整 `[Label](mcp-resource://…)` 文本（零 ID 丢失），由 `eda.context` 正常解析 | `mcp-resource` 或 `eda` |
 | **Claude Code CLI**（`2.1+`） | **`@`** 模糊补全 `@eda-bridge-runtime:eda://…`（`list_changed` 刷新） | ⚠️ 终端 `@server:uri` 高亮 + 客户端自动读入 | 纯文本（`eda.context`）；粘贴 `@eda-bridge-runtime:eda://c/<id>` 可触发客户端自动读入 | `at`（粘贴即自动读）或 `eda` |
@@ -277,7 +277,7 @@ ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a1` 换成 `ads-agent-bridge
 
 <details>
 <summary><strong>1. 使用 Claude Code、VS Code Copilot、Codex 或 Cursor 前需要手动启动 <code>eda-runtime serve</code> 吗？</strong></summary>
-<p>本机 stdio MCP 场景不需要：MCP 客户端会自动拉起 <code>eda-runtime mcp serve</code>。仅在需要 240 行 <code>/ui</code> 控制台、Streamable HTTP <code>POST /mcp</code>、SSE <code>/v1/events</code> 或按需 <code>--mirror-remote-clipboard</code> 时运行 <code>eda-runtime serve</code>。</p>
+<p>本机 stdio MCP 场景不需要：MCP 客户端会自动拉起 <code>eda-runtime mcp serve</code>。仅在需要 <code>/ui</code> 控制台、Streamable HTTP <code>POST /mcp</code>、SSE <code>/v1/events</code> 或按需 <code>--mirror-remote-clipboard</code> 时运行 <code>eda-runtime serve</code>。</p>
 </details>
 
 <details>

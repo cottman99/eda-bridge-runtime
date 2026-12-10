@@ -149,7 +149,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
-        assert health["version"] == "0.6.0a2"
+        assert health["version"] == "0.6.0a3"
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:
@@ -230,11 +230,23 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             mcp_data = json.loads(resp.read().decode("utf-8"))
         assert len(mcp_data["result"]["tools"]) == 5
 
+        init_req = urllib.request.Request(
+            f"{info['api_url']}/mcp",
+            method="POST",
+            data=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize"}).encode(),
+            headers=headers,
+        )
+        with opener.open(init_req, timeout=15) as resp:
+            initialized = json.loads(resp.read())
+        assert initialized["result"]["capabilities"]["resources"] == {"listChanged": False}
+
         # 7. GET /ui is minimal and free of legacy focus/lock/staging/edit_policy chrome
         with opener.open(f"{info['api_url']}/ui?token={info['token']}", timeout=15) as resp:
             html = resp.read().decode("utf-8")
         assert "CONNECTIONS" in html
-        assert "ACTIVE JOBS" in html
+        assert "ACTIVE JOBS" not in html
+        assert "/v1/jobs" not in html
+        assert "patch.rolled_back" not in html
         assert "RECENT COPIES" in html
         for forbidden in ("edit_policy", "SOFT FOCUS", "LOCK TARGET", "/v1/staging", "/v1/focus"):
             assert forbidden not in html

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -121,7 +122,7 @@ async function startManagedRuntime(config = {}, timeoutMs = 15000) {
   }
 }
 
-function createMcpClient(getInfo, refreshInfo) {
+export function createMcpClient(getInfo, refreshInfo) {
   let sessionId = null, rpcId = 1;
   const post = async (method, params = {}) => {
     const info = getInfo();
@@ -136,6 +137,10 @@ function createMcpClient(getInfo, refreshInfo) {
 
   return {
     async request(method, params = {}, retried = false) {
+      // Allocate once before dispatch: recovery retries retain this exact key.
+      if (method === "tools/call" && ["eda.run", "eda_run"].includes(params.name) && params.arguments?.idempotency_key == null) {
+        params = { ...params, arguments: { ...params.arguments, idempotency_key: `dsh_${randomUUID()}` } };
+      }
       try {
         const { resp, payload } = await post(method, params);
         const msg = String(payload?.error?.message || "");

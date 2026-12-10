@@ -90,7 +90,7 @@ class LocalAPIServer:
         )
         if self.mirror_remote_clipboard and self.control._clipboard_writer is None:
             self.control._clipboard_writer = write_local_clipboard
-        self.mcp = MCPHandler(control)
+        self.mcp = MCPHandler(control, resources_list_changed=False)
         self.host = host
         self.token = token or os.environ.get("EDA_RUNTIME_TOKEN") or secrets.token_hex(24)
         self.state_path = (
@@ -188,10 +188,24 @@ class LocalAPIServer:
 
     def _write_state(self, info: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                self.state_path.parent.chmod(0o700)
         tmp = self.state_path.with_suffix(self.state_path.suffix + f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         with contextlib.suppress(OSError):
-            tmp.chmod(0o600)
+            tmp.unlink()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fd = os.open(str(tmp), flags, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(info, ensure_ascii=False, indent=2) + "\n")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+        if os.name != "nt":
+            with contextlib.suppress(OSError):
+                tmp.chmod(0o600)
         os.replace(tmp, self.state_path)
 
     def _remove_owned_state(self) -> None:
