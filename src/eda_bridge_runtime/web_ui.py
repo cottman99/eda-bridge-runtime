@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Minimal standalone /ui console: Connections, Active Jobs, and Recent Context Copies."""
+"""Minimal standalone /ui console: Connections and Recent Context Copies."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .context_store import default_mcp_server_name
 
 
 def render_console_ui(*, api_url: str, token: str) -> str:
-    """Return a clean, zero-dependency HTML console strictly for Connections, Jobs, and Copies."""
+    """Return a clean, zero-dependency HTML console strictly for Connections and Copies."""
     boot = json.dumps(
         {
             "api_url": api_url.rstrip("/"),
@@ -58,7 +58,7 @@ def render_console_ui(*, api_url: str, token: str) -> str:
   <header>
     <div>
       <h1>EDA Bridge Runtime</h1>
-      <div class="sub">Protocol v2 · Connections · Active Jobs · Recent Copies</div>
+      <div class="sub">Protocol v2 · Connections · Recent Copies</div>
     </div>
     <button class="btn" id="btn-refresh">REFRESH</button>
   </header>
@@ -77,11 +77,6 @@ def render_console_ui(*, api_url: str, token: str) -> str:
   </section>
 
   <section class="card">
-    <div class="card-hd"><span>ACTIVE JOBS &amp; PATCHES</span><span class="sub" id="job-count">0</span></div>
-    <div id="job-list"></div>
-  </section>
-
-  <section class="card">
     <div class="card-hd"><span>RECENT COPIES</span><span class="sub" id="ctx-count">0</span></div>
     <div id="ctx-list"></div>
   </section>
@@ -90,7 +85,7 @@ def render_console_ui(*, api_url: str, token: str) -> str:
 <script>
 (() => {{
   const BOOT = {boot};
-  const state = {{ connections: [], jobs: [], contexts: [] }};
+  const state = {{ connections: [], contexts: [], probes: new Map() }};
 
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
   const buildMentionHtml = (link) => {{
@@ -140,13 +135,15 @@ def render_console_ui(*, api_url: str, token: str) -> str:
 
   async function loadAll(refresh = false) {{
     try {{
-      const [c, j, x] = await Promise.all([
+      const [c, x] = await Promise.all([
         api("/v1/connections" + (refresh ? "?probe=1" : "")),
-        api("/v1/jobs?limit=25"),
         api("/v1/contexts?limit=25" + (refresh ? "&refresh=1" : "")),
       ]);
+      if (refresh) state.probes.clear();
       state.connections = c.connections || [];
-      state.jobs = j.jobs || [];
+      for (const c of state.connections) {{
+        if (typeof c.reachable === "boolean") state.probes.set(c.connection_id, c.reachable);
+      }}
       state.contexts = x.contexts || [];
       render();
     }} catch (err) {{
@@ -158,8 +155,9 @@ def render_console_ui(*, api_url: str, token: str) -> str:
     document.getElementById("conn-count").textContent = String(state.connections.length);
     const cEl = document.getElementById("conn-list");
     cEl.innerHTML = state.connections.length ? state.connections.map((c) => {{
-      const tag = c.reachable === true ? '<span class="tag ok">ONLINE</span>'
-        : c.reachable === false ? '<span class="tag err">OFFLINE</span>'
+      const reachable = state.probes.get(c.connection_id);
+      const tag = reachable === true ? '<span class="tag ok">ONLINE</span>'
+        : reachable === false ? '<span class="tag err">OFFLINE</span>'
         : '<span class="tag">' + esc(c.kind) + '</span>';
       return `<div class="row">
         <div>
@@ -199,6 +197,7 @@ def render_console_ui(*, api_url: str, token: str) -> str:
         note("Testing " + b.dataset.test + "...");
         try {{
           const r = await api("/v1/connections/test", {{ method: "POST", body: JSON.stringify({{ connection_id: b.dataset.test }}) }});
+          state.probes.set(b.dataset.test, r.reachable);
           note(r.reachable ? ("ONLINE: " + b.dataset.test) : ("OFFLINE: " + (r.error?.message || "unreachable")));
           await loadAll(false);
         }} catch (e) {{ note("ERR: " + e.message); }}
@@ -211,30 +210,6 @@ def render_console_ui(*, api_url: str, token: str) -> str:
       }};
     }});
 
-    document.getElementById("job-count").textContent = String(state.jobs.length);
-    const jEl = document.getElementById("job-list");
-    jEl.innerHTML = state.jobs.length ? state.jobs.map((j) => {{
-      const st = String(j.status || "");
-      const active = ["accepted", "queued", "running", "cancellation_requested"].includes(st);
-      const cls = st === "completed" ? "ok" : active ? "run" : st === "failed" ? "err" : "";
-      const pct = typeof j.percent === "number" ? (" " + Math.round(j.percent) + "%") : "";
-      return `<div class="row">
-        <div>
-          <div><span class="tag ${{cls}}">${{esc(st)}}${{pct}}</span> <strong>${{esc(j.job_id)}}</strong> · ${{esc(j.mode)}} · ${{esc(j.connection_id)}}</div>
-          <div class="meta">${{j.stage ? "stage: " + esc(j.stage) + " · " : ""}}${{j.patch_id ? "patch: " + esc(j.patch_id) : ""}}</div>
-        </div>
-        <div class="ctrls">
-          ${{active ? `<button class="btn danger" data-cancel="${{esc(j.job_id)}}">CANCEL</button>` : ""}}
-        </div>
-      </div>`;
-    }}).join("") : '<div class="empty">No active jobs or recent patches.</div>';
-
-    jEl.querySelectorAll("[data-cancel]").forEach((b) => {{
-      b.onclick = async () => {{
-        await api("/v1/jobs/" + encodeURIComponent(b.dataset.cancel) + "/cancel", {{ method: "POST", body: "{{}}" }});
-        await loadAll(false);
-      }};
-    }});
     document.getElementById("ctx-count").textContent = String(state.contexts.length);
     const xEl = document.getElementById("ctx-list");
     xEl.innerHTML = state.contexts.length ? state.contexts.map((x) => {{
@@ -275,14 +250,16 @@ def render_console_ui(*, api_url: str, token: str) -> str:
     if (!host) return note("Enter an SSH host (e.g. user@server).");
     note("Provisioning " + host + "...");
     try {{
-      await api("/v1/connections/connect", {{ method: "POST", body: JSON.stringify({{ kind: "ssh", host, display: display || undefined }}) }});
-      note("Connected " + host + ".");
+      const result = await api("/v1/connections/connect", {{ method: "POST", body: JSON.stringify({{ kind: "ssh", host, display: display || undefined }}) }});
+      note(result.status === "no_eda_detected" || !result.registered?.length
+        ? "No usable EDA found on " + host + ". Check EDA installations and required vendor bridge packages."
+        : "Connected " + host + ".");
       await loadAll(true);
     }} catch (e) {{ note("ERR: " + e.message); }}
   }};
 
   const es = new EventSource(BOOT.api_url + "/v1/events?token=" + encodeURIComponent(BOOT.token));
-  for (const ev of ["snapshot", "connections.updated", "job.created", "job.updated", "job.completed", "patch.rolled_back", "context.captured"]) {{
+  for (const ev of ["snapshot", "connections.updated", "context.captured"]) {{
     es.addEventListener(ev, () => loadAll(false));
   }}
   loadAll(false);

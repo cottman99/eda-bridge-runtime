@@ -149,7 +149,7 @@ def test_mcp_initialize_tools_resources_and_all_five_tools(tmp_path: Path) -> No
         assert init is not None
         assert init["result"]["capabilities"] == {
             "tools": {"listChanged": False},
-            "resources": {"listChanged": True},
+            "resources": {"listChanged": False},
             "prompts": {"listChanged": False},
             "extensions": {"openai/mentions": OPENAI_MENTIONS_CAPABILITY},
             "experimental": {"openai/mentions": OPENAI_MENTIONS_CAPABILITY},

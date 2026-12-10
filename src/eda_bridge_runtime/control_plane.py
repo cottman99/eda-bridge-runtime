@@ -21,6 +21,7 @@ from .context_store import (
     format_copy_link,
     format_live_copy_link,
     parse_eda_resource_uri,
+    project_context,
     validate_context_ref,
 )
 from .events import EventBus
@@ -436,7 +437,13 @@ class ControlPlane:
         return (ctx_rev, reg_sig)
 
     def list_recent_contexts(
-        self, *, limit: int = 20, refresh: bool = False, timeout_seconds: float = 5.0
+        self,
+        *,
+        limit: int = 20,
+        refresh: bool = False,
+        timeout_seconds: float = 5.0,
+        include_details: bool = False,
+        include_images: bool = False,
     ) -> list[dict[str, Any]]:
         bounded = max(1, min(int(limit), 200))
         self._ingest_local_context_dirs()
@@ -450,7 +457,12 @@ class ControlPlane:
                 and self._recent_cache_rev == cur_rev
                 and (now - self._recent_cache_at) < self._recent_cache_ttl
             ):
-                return list(self._recent_cache_items[:bounded])
+                return [
+                    project_context(
+                        item, include_details=include_details, include_images=include_images
+                    )
+                    for item in self._recent_cache_items[:bounded]
+                ]
 
         specs = self.registry.list()
         by_id: dict[str, dict[str, Any]] = {}
@@ -508,13 +520,18 @@ class ControlPlane:
             self._recent_cache_items = ordered
             self._recent_cache_rev = self.contexts.revision_token()
             self._recent_cache_at = time.monotonic()
-        return list(ordered[:bounded])
+        return [
+            project_context(item, include_details=include_details, include_images=include_images)
+            for item in ordered[:bounded]
+        ]
 
     def resolve_live_connection(
         self,
         connection_id: str,
         *,
         include_manifest: bool = False,
+        include_details: bool = False,
+        include_images: bool = False,
         timeout_seconds: float = 8.0,
     ) -> dict[str, Any]:
         """Resolve an `eda://live/<connection_id>` resource on demand."""
@@ -565,9 +582,15 @@ class ControlPlane:
             "version": info.get("eda_versions") or ([spec.version] if spec.version else []),
             "reachable": bool(info.get("reachable")),
             "sessions": info.get("sessions") or [],
-            "latest_context": recent[0] if recent else None,
-            "recent_contexts": recent,
-            "info": info,
+            "recent_contexts": [
+                project_context(
+                    self._context_policy(item),
+                    include_details=include_details,
+                    include_images=include_images,
+                )
+                for item in recent
+            ],
+            "info": {key: value for key, value in info.items() if key != "sessions"},
         }
 
     def list_mention_entries(
@@ -689,6 +712,8 @@ class ControlPlane:
         *,
         connection: str | None = None,
         include_manifest: bool = False,
+        include_details: bool = False,
+        include_images: bool = False,
         timeout_seconds: float = 10.0,
     ) -> dict[str, Any]:
         self._ingest_local_context_dirs()
@@ -749,7 +774,14 @@ class ControlPlane:
                                 resolved[raw_id] = stored
 
         ordered = [resolved[cid] for cid in ids if cid in resolved]
-        ordered = [self._context_policy(item) for item in ordered]
+        ordered = [
+            project_context(
+                self._context_policy(item),
+                include_details=include_details,
+                include_images=include_images,
+            )
+            for item in ordered
+        ]
         still_missing = [cid for cid in ids if cid not in resolved]
         live_sessions: list[dict[str, Any]] = []
         for conn_id in live_conns:
@@ -758,6 +790,8 @@ class ControlPlane:
                     self.resolve_live_connection(
                         conn_id,
                         include_manifest=include_manifest,
+                        include_details=include_details,
+                        include_images=include_images,
                         timeout_seconds=timeout_seconds,
                     )
                 )
@@ -765,7 +799,6 @@ class ControlPlane:
                 still_missing.append(f"eda://live/{conn_id}")
         out: dict[str, Any] = {
             "contexts": ordered,
-            "contexts_by_id": {item["id"]: item for item in ordered},
             "missing": still_missing,
         }
         if live_sessions:
@@ -798,6 +831,8 @@ class ControlPlane:
         refs: Sequence[str] | str | None = None,
         connection: str | None = None,
         include_manifest: bool = False,
+        include_details: bool = False,
+        include_images: bool = False,
         limit: int = 20,
     ) -> dict[str, Any]:
         eff_action = (action or ("resolve" if refs else "overview")).strip().lower()
@@ -811,12 +846,21 @@ class ControlPlane:
                 "action": "recent",
                 "contexts": [
                     self._context_policy(x)
-                    for x in self.list_recent_contexts(limit=limit, refresh=True)
+                    for x in self.list_recent_contexts(
+                        limit=limit,
+                        refresh=True,
+                        include_details=include_details,
+                        include_images=include_images,
+                    )
                 ],
             }
         if eff_action == "resolve" and refs:
             res = self.resolve_contexts(
-                refs, connection=connection, include_manifest=include_manifest
+                refs,
+                connection=connection,
+                include_manifest=include_manifest,
+                include_details=include_details,
+                include_images=include_images,
             )
             return {"action": "resolve", **res}
         out: dict[str, Any] = {
@@ -824,7 +868,12 @@ class ControlPlane:
             "connections": self.list_connections(probe=True),
             "recent": [
                 self._context_policy(x)
-                for x in self.list_recent_contexts(limit=limit, refresh=False)
+                for x in self.list_recent_contexts(
+                    limit=limit,
+                    refresh=False,
+                    include_details=include_details,
+                    include_images=include_images,
+                )
             ],
         }
         if include_manifest:
@@ -923,6 +972,8 @@ class ControlPlane:
         connection: str | None = None,
         eda: str | None = None,
         limit: int = 10,
+        max_chars: int | None = None,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         act = str(action or "query").strip().lower()
         if act not in {"query", "symbol", "get", "status"}:
@@ -947,6 +998,8 @@ class ControlPlane:
                 raise ValueError("path is required for docs action='get'")
             operation = "docs.get"
             payload = {"path": str(path).strip()}
+            if max_chars is not None:
+                payload["max_chars"] = max_chars
             if focus:
                 payload["focus"] = str(focus).strip()
         else:
@@ -957,6 +1010,8 @@ class ControlPlane:
             if sdk:
                 payload["sdk"] = str(sdk).strip()
 
+        if refresh:
+            payload["refresh"] = True
         resp = self._send(spec, operation, target=target, payload=payload, timeout_seconds=30.0)
         return {
             "ok": resp.ok,
@@ -1016,6 +1071,7 @@ class ControlPlane:
         max_runtime_seconds: int | None = None,
         stall_timeout_seconds: int | None = None,
         executor_ref: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         clean_mode = str(mode or "live").strip().lower()
         if clean_mode not in {"live", "live_patch", "background", "copy_solve"}:
@@ -1027,7 +1083,7 @@ class ControlPlane:
             ref=ref, connection=connection, target=target
         )
         eda_short = normalize_eda_name(spec.eda) or spec.eda
-        idem = new_id("idem")
+        idem = idempotency_key if idempotency_key is not None else new_id("idem")
 
         if clean_mode in {"live", "live_patch"}:
             effective_mode = "live_patch" if clean_mode == "live_patch" else "live"

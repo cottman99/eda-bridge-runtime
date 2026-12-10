@@ -59,18 +59,12 @@ class DurableService:
             )
 
         if request.operation == "job.status":
-            self.store.recover_orphans()
             job_id = str(request.payload["job_id"])
+            self.store.recover_orphans(job_id=job_id)
             job = self.store.get(job_id)
-            events = self.store.events(job_id)
-            progress = next(
-                (
-                    ev["detail"].get("progress")
-                    for ev in reversed(events)
-                    if ev["detail"].get("event") == "job.progress"
-                ),
-                None,
-            )
+            progress = job["latest_progress"]
+            if progress is None:
+                progress = self.store.latest_progress(job_id)
             result_envelope = job.get("result") or {}
             return ResponseEnvelope(
                 request_id=request.request_id,
@@ -78,7 +72,11 @@ class DurableService:
                 job_id=job_id,
                 data={
                     "job_id": job_id,
-                    "status": self._public_status(job["state"]),
+                    "status": (
+                        "cancellation_requested"
+                        if job["state"] == "running" and self.store.cancellation_requested(job_id)
+                        else self._public_status(job["state"])
+                    ),
                     "progress": progress,
                     "percent": progress.get("percent") if isinstance(progress, dict) else None,
                     "stage": progress.get("stage") if isinstance(progress, dict) else job["state"],
@@ -148,7 +146,7 @@ class DurableService:
         if state in {"completed", "passed"}:
             return "completed"
         if state in {"queued", "running", "accepted"}:
-            return "accepted"
+            return state
         if state == "cancelled":
             return "cancelled"
         return "failed"

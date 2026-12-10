@@ -75,6 +75,18 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional registered connection_id filter.",
                 },
+                "include_details": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include captured details (omitted by default).",
+                },
+                "include_images": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Include base64 images; images in details also require include_details."
+                    ),
+                },
                 "include_manifest": {
                     "type": "boolean",
                     "description": "Set true to fetch the full design manifest over the exec lane.",
@@ -135,6 +147,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional EDA filter when no ref or connection is given.",
                 },
+                "max_chars": {"type": "integer", "minimum": 200, "maximum": 65536},
+                "refresh": {
+                    "type": "boolean",
+                    "description": "Set true to rescan/refresh the local docs index cache.",
+                },
                 "limit": {
                     "type": "integer",
                     "minimum": 1,
@@ -148,7 +165,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "eda.inspect",
         "title": "Read-Only EDA Session Inspection",
         "description": (
-            "Execute read-only official Python inspection code against a live EDA session or "
+            "Execute read-only official code (ADS/AEDT: Python; Virtuoso: SKILL; "
+            "JLCEDA: JavaScript) "
+            "against a live EDA session or "
             "target resolved from an eda://c/<id> reference without mutating design state."
         ),
         "inputSchema": _obj_schema(
@@ -157,7 +176,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Read-only official Python code to execute on the target EDA bridge."
+                        "Read-only official code: ADS/AEDT Python, Virtuoso SKILL, "
+                        "or JLCEDA JavaScript."
                     ),
                 },
                 "ref": {
@@ -188,7 +208,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "eda.run",
         "title": "Run Live Action, In-Place Background Solve, or Opt-In Copy-Solve",
         "description": (
-            "Execute an EDA Python program directly on the currently open workspace "
+            "Execute an official EDA program (ADS/AEDT: Python; Virtuoso: SKILL; "
+            "JLCEDA: JavaScript; Spectre/OCEAN via executor_ref) "
+            "directly on the currently open workspace "
             "(mode='live', default; alias 'live_patch'), run a long simulation in the background "
             "in-place without cloning the workspace (mode='background'), or explicitly clone an "
             "isolated sandbox copy for parallel/destructive experiments (mode='copy_solve')."
@@ -209,7 +231,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "code": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Official EDA Python program to execute.",
+                    "description": (
+                        "Official program: ADS/AEDT Python, Virtuoso SKILL, JLCEDA JavaScript; "
+                        "Spectre/OCEAN via executor_ref."
+                    ),
                 },
                 "ref": {
                     "type": "string",
@@ -241,10 +266,18 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "minimum": 1,
                     "maximum": 86400,
                 },
+                "idempotency_key": {
+                    "type": "string",
+                    "description": (
+                        "Reuse this key when retrying the same run after a timeout "
+                        "to avoid duplicate simulations."
+                    ),
+                },
                 "executor_ref": {
                     "type": "string",
                     "description": (
-                        "Optional bridge executor selector for background or copy_solve execution."
+                        "Optional bridge executor selector for background or copy_solve "
+                        "execution, e.g. 'spectre' or 'ocean'."
                     ),
                 },
                 "stall_timeout_seconds": {
@@ -255,7 +288,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
             ("code",),
         ),
-        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
     },
     {
         "name": "eda.job",
@@ -348,8 +381,9 @@ def _jsonrpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
 class MCPHandler:
     """JSON-RPC 2.0 MCP dispatcher implementing 5 Tools, MCP Resources, and Prompts."""
 
-    def __init__(self, control: ControlPlane) -> None:
+    def __init__(self, control: ControlPlane, *, resources_list_changed: bool = False) -> None:
         self.control = control
+        self.resources_list_changed = resources_list_changed
 
     def handle(self, message: Mapping[str, Any]) -> dict[str, Any] | None:
         method = str(message.get("method") or "")
@@ -372,7 +406,7 @@ class MCPHandler:
                     "protocolVersion": version,
                     "capabilities": {
                         "tools": {"listChanged": False},
-                        "resources": {"listChanged": True},
+                        "resources": {"listChanged": self.resources_list_changed},
                         "prompts": {"listChanged": False},
                         "extensions": {
                             "openai/mentions": dict(OPENAI_MENTIONS_CAPABILITY),
@@ -566,6 +600,8 @@ class MCPHandler:
                         refs=args.get("refs"),
                         connection=args.get("connection"),
                         include_manifest=bool(args.get("include_manifest", False)),
+                        include_details=bool(args.get("include_details", False)),
+                        include_images=bool(args.get("include_images", False)),
                         limit=int(args.get("limit", 20)),
                     )
             elif name == "eda.docs":
@@ -579,6 +615,8 @@ class MCPHandler:
                     connection=args.get("connection"),
                     eda=args.get("eda"),
                     limit=int(args.get("limit", 10)),
+                    max_chars=args.get("max_chars"),
+                    refresh=bool(args.get("refresh", False)),
                 )
             elif name == "eda.inspect":
                 data = self.control.inspect(
@@ -600,6 +638,7 @@ class MCPHandler:
                     max_runtime_seconds=args.get("max_runtime_seconds"),
                     stall_timeout_seconds=args.get("stall_timeout_seconds"),
                     executor_ref=args.get("executor_ref"),
+                    idempotency_key=args.get("idempotency_key"),
                 )
             elif name == "eda.job":
                 data = self.control.job(
@@ -648,7 +687,7 @@ def serve_mcp_stdio(
     """Serve the unified MCP JSON-RPC 2.0 server over stdio with live list_changed push."""
     owned = control is None
     active_control = control or ControlPlane(registry=registry)
-    handler = MCPHandler(active_control)
+    handler = MCPHandler(active_control, resources_list_changed=True)
     in_stream = input_stream or sys.stdin
     out_stream = output_stream or sys.stdout
     write_lock = threading.Lock()

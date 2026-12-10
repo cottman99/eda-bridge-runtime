@@ -430,6 +430,7 @@ def validate_context_ref(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("revision must be null or an object")
 
     normalized: dict[str, Any] = {
+        **copy.deepcopy(dict(payload)),
         "schema": CONTEXT_REF_SCHEMA,
         "id": cid,
         "uri": expected_uri,
@@ -456,6 +457,61 @@ def validate_context_ref(payload: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(payload.get("details"), Mapping):
         normalized["details"] = copy.deepcopy(dict(payload["details"]))
     return normalized
+
+
+def project_context(
+    context: Mapping[str, Any], *, include_details: bool = False, include_images: bool = False
+) -> dict[str, Any]:
+    """Build an independent LLM view without changing the stored context.
+
+    Byte counts use UTF-8 JSON for details and UTF-8 text for base64 values.
+    Images inside details require both flags to be returned.
+    """
+    details_bytes = 0
+    image_bytes = 0
+    has_details = False
+    has_image = False
+
+    def visit(value: Any, *, visible: bool = True) -> Any:
+        nonlocal details_bytes, image_bytes, has_details, has_image
+        if isinstance(value, Mapping):
+            result = {}
+            for key, child in value.items():
+                if key.endswith("_base64"):
+                    has_image = True
+                    if not include_images or not visible:
+                        image_bytes += len(str(child).encode("utf-8"))
+                    elif visible:
+                        result[key] = copy.deepcopy(child)
+                elif key == "details":
+                    has_details = True
+                    if visible:
+                        details_bytes += len(json.dumps(child, ensure_ascii=False).encode("utf-8"))
+                    projected = visit(child, visible=visible and include_details)
+                    if visible and include_details:
+                        result[key] = projected
+                else:
+                    projected = visit(child, visible=visible)
+                    if visible:
+                        result[key] = projected
+            return result
+        if isinstance(value, list):
+            return [visit(child, visible=visible) for child in value]
+        return copy.deepcopy(value) if visible else None
+
+    projected = visit(context)
+    if has_details:
+        projected.update(has_details=True, details_bytes=details_bytes)
+    if has_image:
+        projected["has_image"] = True
+    if image_bytes:
+        projected["image_omitted_bytes"] = image_bytes
+    if (has_details and not include_details) or image_bytes:
+        projected["read_hint"] = (
+            "Use eda.context with refs=[uri], include_details=true to read details; "
+            "also set include_images=true to retrieve base64 images."
+        )
+    return projected
 
 
 class ContextStore:
