@@ -16,9 +16,9 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/cottman99/eda-bridge-runtime"></a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="Mixing local Keysight ADS and remote SSH Ansys HFSS as native inline chips in one AI prompt" width="820">
-</p>
+**Copy for AI in 74 seconds** · Select a component, trace, or 3D object and paste it into your question. Combine selections from different views in the same prompt.
+
+https://github.com/user-attachments/assets/265519d4-591f-4b10-ac00-232c72ec1e94
 
 **EDA Bridge Runtime (`v0.6.0a4`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
 
@@ -49,6 +49,10 @@ flowchart LR
 
 <p align="center">
   <img src="docs/assets/readme/v05-codex-paste-cards.png" alt="Codex Desktop composer turning pasted Copy for AI links into native clickable resourceMention cards with zero client plugin" width="820">
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/v05-dsh-inline-chips.png" alt="Mixing local Keysight ADS and remote SSH Ansys HFSS as native inline chips in one AI prompt" width="820">
 </p>
 
 | Codex Desktop App — Two-Step `@` Picker | DeepSeek Harness (`DSH`) — One-Step `@` Picker |
