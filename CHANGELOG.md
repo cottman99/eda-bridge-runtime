@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a6 - 2026-12-12
+
+- Align clean installation instructions for Windows pipx and HFSS with the bridge releases. Copied snapshots and live targets remain independent.
+
 ## 0.6.0a5 - 2026-12-12
 
 - A live reference now follows its named connection without reusing the last copied design or process. A copied reference still identifies the original snapshot.
