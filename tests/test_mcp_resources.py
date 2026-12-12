@@ -468,6 +468,14 @@ def test_codex_openai_mentions_strict_schema_and_live_resources(tmp_path: Path) 
         )
         assert json.loads(wrapped_read["result"]["contents"][0]["text"])["id"] == "7f3a9c"
 
+        spec, target, ctx = control._resolve_target_and_spec(ref="eda://live/local-ads")
+        assert spec.connection_id == "local-ads"
+        assert set(target) == {"eda"}
+        assert ctx is None
+        _, snapshot, _ = control._resolve_target_and_spec(ref="eda://c/7f3a9c")
+        assert snapshot["context_id"] == "7f3a9c"
+        assert snapshot["selection"] == SAMPLE_CTX["selection"]
+
         # eda.inspect routes directly via eda://live/local-ads and mcp-resource:// links
         insp = handler.handle(
             {
