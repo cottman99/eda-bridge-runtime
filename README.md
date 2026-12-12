@@ -169,6 +169,8 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 
 ### Option A — Local Workstation (AI Client + ADS / AEDT / Virtuoso on the Same PC)
 
+If pipx reports an incompatible uv version, set `$env:PIPX_DEFAULT_BACKEND='pip'` in this PowerShell session and retry.
+
 ```console
 # 1. Pick one bridge; --include-deps exposes the eda-runtime command
 pipx install --include-deps "ads-agent-bridge==0.6.0a5"
