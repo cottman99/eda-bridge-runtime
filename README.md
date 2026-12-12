@@ -173,11 +173,16 @@ Defaults to `EDA_COPY_LINK_FORMAT=mcp-resource` (`[Label](mcp-resource://eda-bri
 # 1. Pick one bridge; --include-deps exposes the eda-runtime command
 pipx install --include-deps "ads-agent-bridge==0.6.0a5"
 pipx install --include-deps "ansysem-agent-bridge==0.6.0a5"
+pipx inject ansysem-agent-bridge "pyaedt==1.4.0"
 # Cadence Virtuoso (Linux host):
 pipx install --include-deps "virtuoso-agent-bridge==0.6.0a5"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
-virtuoso-agent setup --with-libmgr   # and/or: ads-agent setup / ansysem-agent setup
+virtuoso-agent setup --with-libmgr
+# ADS
+ads-agent setup
+# AEDT
+ansysem-agent --pretty setup --aedt-root /opt/ansys/v261/AnsysEM --version 2026.1 --personal-lib /path/to/PersonalLib
 eda-runtime connect --local
 eda-runtime doctor --probe
 ```
