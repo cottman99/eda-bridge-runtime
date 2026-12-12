@@ -171,6 +171,8 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 
 ### 场景 A — 本机单机模式（AI 客户端与 ADS / AEDT / Virtuoso 在同一台电脑）
 
+如果 pipx 提示 uv 版本不兼容，请在当前 PowerShell 会话执行 `$env:PIPX_DEFAULT_BACKEND='pip'` 后重试。
+
 ```console
 # 1. 选一条安装对应 Bridge（--include-deps 同时提供 eda-runtime 命令）
 pipx install --include-deps "ads-agent-bridge==0.6.0a5"
