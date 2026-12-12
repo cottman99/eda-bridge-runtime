@@ -175,11 +175,16 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 # 1. 选一条安装对应 Bridge（--include-deps 同时提供 eda-runtime 命令）
 pipx install --include-deps "ads-agent-bridge==0.6.0a5"
 pipx install --include-deps "ansysem-agent-bridge==0.6.0a5"
+pipx inject ansysem-agent-bridge "pyaedt==1.4.0"
 # Cadence Virtuoso（Linux 宿主机）：
 pipx install --include-deps "virtuoso-agent-bridge==0.6.0a5"
 
 # 2. 安装 EDA 内“Copy for AI”菜单、自动发现本地安装并探测 Protocol v2
-virtuoso-agent setup --with-libmgr   # 和/或：ads-agent setup / ansysem-agent setup
+virtuoso-agent setup --with-libmgr
+# ADS
+ads-agent setup
+# AEDT
+ansysem-agent --pretty setup --aedt-root /opt/ansys/v261/AnsysEM --version 2026.1 --personal-lib /path/to/PersonalLib
 eda-runtime connect --local
 eda-runtime doctor --probe
 ```
