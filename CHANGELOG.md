@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a5 - 2026-12-12
+
+- A live reference now follows its named connection without reusing the last copied design or process. A copied reference still identifies the original snapshot.
+
 ## 0.6.0a4 - 2026-12-10
 
 - **Bilingual README alignment & stale benchmark removal**: Align `README.md` and `README.zh-CN.md` with `v0.6.0a4` architecture (`save_policy`, retired programmatic `eda.rollback`, streamlined `/ui`, 4 companion bridges including JLCEDA Pro) and remove outdated pre-v0.6.0a4 performance baselines and official MCP comparisons pending re-benchmarking.

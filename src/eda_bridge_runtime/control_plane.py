@@ -910,22 +910,10 @@ class ControlPlane:
             parsed_ref = parse_eda_resource_uri(ref)
             if parsed_ref is not None and parsed_ref[0] == "live":
                 live_conn_id = parsed_ref[1]
-                inferred_conn = inferred_conn or live_conn_id
-                latest = self.contexts.latest_for_connection(live_conn_id)
-                if latest is not None:
-                    ctx = latest
-                    inferred_eda = inferred_eda or latest.get("eda")
-                    merged_target = {
-                        "context_id": latest["id"],
-                        "context_uri": f"eda://live/{live_conn_id}",
-                        "eda": latest["eda"],
-                        "eda_version": latest.get("eda_version"),
-                        "workspace_or_project": latest.get("workspace_or_project"),
-                        "design_or_cellview": latest.get("design_or_cellview"),
-                        "editor": latest.get("editor"),
-                        "scope": latest.get("scope"),
-                        "session": latest.get("session") or {},
-                    }
+                # Live links name a connection, never a cached editor or process.
+                if inferred_conn and inferred_conn != live_conn_id:
+                    raise ValueError("connection conflicts with the live reference")
+                inferred_conn = live_conn_id
             else:
                 res = self.resolve_contexts([ref], connection=connection)
                 if not res["contexts"]:
