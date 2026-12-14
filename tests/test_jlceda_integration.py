@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from eda_bridge_runtime.connections import ConnectionRegistry, normalize_eda_name
 from eda_bridge_runtime.control_plane import (
@@ -13,7 +16,7 @@ from eda_bridge_runtime.control_plane import (
     _default_local_bridge_context_dirs,
     _eda_display_prefix,
 )
-from eda_bridge_runtime.local_api import LocalAPIServer, _allowed_origin
+from eda_bridge_runtime.local_api import LocalAPIServer, _allowed_origin, _read_chunked_body
 
 
 def test_jlceda_aliases_and_display_prefixes() -> None:
@@ -46,7 +49,10 @@ def test_jlceda_context_dir_and_cors_origins(monkeypatch: Any, tmp_path: Path) -
     assert _allowed_origin("https://evil.example.com") is None
 
 
-def test_post_contexts_with_copy_to_clipboard(monkeypatch: Any, tmp_path: Path) -> None:
+@pytest.mark.parametrize("chunked", [False, True])
+def test_post_contexts_with_copy_to_clipboard(
+    monkeypatch: Any, tmp_path: Path, chunked: bool
+) -> None:
     copied_values: list[str] = []
     monkeypatch.setattr(
         "eda_bridge_runtime.local_api.write_local_clipboard",
@@ -89,9 +95,11 @@ def test_post_contexts_with_copy_to_clipboard(monkeypatch: Any, tmp_path: Path) 
             "details": {"diff_pair": "USB_90R", "delta_mm": 0.37},
             "copy_to_clipboard": True,
         }
+        raw = json.dumps(payload, ensure_ascii=False).encode()
+        split = raw.index("·".encode()) + 1
         req = urllib.request.Request(
             f"{srv.base_url}/v1/contexts",
-            data=json.dumps(payload).encode("utf-8"),
+            data=iter([raw[:split], raw[split:]]) if chunked else raw,
             headers={
                 "Authorization": "Bearer tok-test-jlc",
                 "Content-Type": "application/json",
@@ -112,3 +120,19 @@ def test_post_contexts_with_copy_to_clipboard(monkeypatch: Any, tmp_path: Path) 
     finally:
         srv.stop()
         ctrl.close()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"-1\r\n", b"400001\r\n", b"2\r\nx", b"1\r\nx..\r\n", b"0\r\n", b"0;" + b"x" * 4096],
+)
+def test_chunk_limits(raw: bytes) -> None:
+    with pytest.raises(ValueError):
+        _read_chunked_body(io.BytesIO(raw))
+
+
+def test_chunk_trailers() -> None:
+    data = b"2;x\r\n{}\r\n0\r\nX-Test: ignored\r\n\r\nnext"
+    stream = io.BytesIO(data)
+    assert _read_chunked_body(stream) == b"{}"
+    assert stream.read() == b"next"
