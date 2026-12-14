@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import secrets
 import threading
 import time
@@ -41,6 +42,36 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
 MAX_BODY_BYTES = 4 * 1024 * 1024
 MIN_MIRROR_INTERVAL_SECONDS = 1.5
+
+
+def _read_chunked_body(stream: Any) -> bytes:
+    """Read a bounded HTTP/1.1 chunked upload from desktop clients."""
+    body = bytearray()
+    overhead = 0
+
+    def line() -> bytes:
+        nonlocal overhead
+        raw = stream.readline(4097)
+        overhead += len(raw)
+        if len(raw) > 4096 or overhead > 65536 or not raw.endswith(b"\r\n"):
+            raise ValueError("invalid chunk framing")
+        return raw[:-2]
+
+    while True:
+        size = line().split(b";", 1)[0]
+        if not re.fullmatch(rb"[0-9a-fA-F]{1,16}", size):
+            raise ValueError("invalid chunk size")
+        n = int(size, 16)
+        if not n:
+            while line():
+                pass  # Trailers have no bearing on authorization or framing.
+            return bytes(body)
+        if n > MAX_BODY_BYTES - len(body):
+            raise ValueError("request body too large")
+        chunk = stream.read(n)
+        if len(chunk) != n or stream.read(2) != b"\r\n":
+            raise ValueError("truncated chunk")
+        body.extend(chunk)
 
 
 def default_server_state_path() -> Path:
@@ -293,12 +324,28 @@ class LocalAPIServer:
                 return bool(qtoken and secrets.compare_digest(qtoken, outer.token))
 
             def _read_json_body(self) -> dict[str, Any]:
-                length = int(self.headers.get("Content-Length") or "0")
-                if length > MAX_BODY_BYTES:
-                    raise ValueError("request body too large")
-                if length <= 0:
+                encodings = self.headers.get_all("Transfer-Encoding", [])
+                lengths = self.headers.get_all("Content-Length", [])
+                try:
+                    if encodings:
+                        if lengths or [v.strip().lower() for v in encodings] != ["chunked"]:
+                            raise ValueError("invalid transfer encoding")
+                        raw = _read_chunked_body(self.rfile)
+                    else:
+                        size = lengths[0].strip() if lengths else "0"
+                        if len(lengths) > 1 or not re.fullmatch(r"[0-9]{1,16}", size):
+                            raise ValueError("invalid content length")
+                        length = int(size)
+                        if length > MAX_BODY_BYTES:
+                            raise ValueError("request body too large")
+                        raw = self.rfile.read(length)
+                        if len(raw) != length:
+                            raise ValueError("truncated body")
+                except ValueError:
+                    self.close_connection = True
+                    raise
+                if not raw:
                     return {}
-                raw = self.rfile.read(length)
                 data = json.loads(raw.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("JSON body must be an object")

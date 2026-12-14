@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0a6.post1 - 2026-12-14
+
+- Accept chunked JSON from JLCEDA Pro 4.1.126. The previous local API treated a selection without a Content-Length header as an empty request and returned HTTP 400.
+- Enforce the same 4 MiB payload limit for both encodings, bound chunk framing and reject conflicting lengths. Upgrade the process serving the clipboard endpoint, then follow the [JLCEDA pairing guide](https://github.com/cottman99/jlceda-agent-bridge#quick-start).
+
 ## 0.6.0a6 - 2026-12-12
 
 - Align clean installation instructions for Windows pipx and HFSS with the bridge releases. Copied snapshots and live targets remain independent.

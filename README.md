@@ -20,7 +20,7 @@
 
 https://github.com/user-attachments/assets/265519d4-591f-4b10-ac00-232c72ec1e94
 
-**EDA Bridge Runtime (`v0.6.0a6`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
+**EDA Bridge Runtime (`v0.6.0a6.post1`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
 
 No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typing **`@`** directly in chat to pick live sessions and recent captures—while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
 
@@ -128,11 +128,11 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 
 | Package | Role | Supported Platforms & Capabilities |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a6`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, persistent 3-mode `save_policy`, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a6.post1`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, persistent 3-mode `save_policy`, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a6`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · [Capability Matrix](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a6`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · [Capability Matrix](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a6`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout**, PyAEDT & PyEDB · [Capability Matrix](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a6`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge | Windows, macOS & Linux · **V4.1.126+ verified** + Day-0 **EDA v5** · [Capability Matrix](https://github.com/cottman99/jlceda-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a6.post1`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge  | [Windows setup](https://github.com/cottman99/jlceda-agent-bridge#quick-start) · Pro 4.1.126 sends chunked selections. Upgrade both the extension and the local receiver. |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 
