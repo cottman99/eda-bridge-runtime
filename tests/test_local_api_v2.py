@@ -16,6 +16,48 @@ from eda_bridge_runtime.local_api import LocalAPIServer
 from eda_bridge_runtime.protocol import RequestEnvelope, ResponseEnvelope
 
 
+def test_mirror_disconnect_and_same_id_reconfiguration(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    import eda_bridge_runtime.control_plane as cp
+
+    reg = ConnectionRegistry(tmp_path / "config.json")
+    spec = ConnectionSpec(
+        connection_id="hf", eda="hfss", kind="ssh", host="linux", command=("old",)
+    )
+    reg.upsert(spec)
+    copied, expired, closed = [], [], []
+    old = _StubTransport(["", "abc123"])
+    new = _StubTransport(["123456", "789abc"])
+    old.close = lambda: closed.append(True)
+    monkeypatch.setattr(
+        cp, "expire_mirrored_clipboard", lambda text: expired.append(text) or True, raising=False
+    )
+    control = ControlPlane(
+        reg,
+        state_dir=tmp_path,
+        transport_factory=lambda s: old if s.command == ("old",) else new,
+        clipboard_writer=lambda text: copied.append(text) or True,
+    )
+    try:
+        tick = control.mirror_remote_clipboard_once
+        assert tick() == []
+        assert tick()[0]["id"] == "abc123"
+
+        def offline(*args, **kwargs):
+            raise TimeoutError()
+
+        old.request = offline
+        assert tick() == []
+        assert expired == copied
+        reg.upsert(replace(spec, command=("new",)))
+        assert tick() == [] and closed == [True]
+        assert tick()[0]["id"] == "789abc"
+        assert len(copied) == 2
+    finally:
+        control.close()
+
+
 def _no_proxy_opener():
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -149,7 +191,7 @@ def test_local_api_routes_no_default_polling_and_minimal_ui(tmp_path: Path) -> N
             health = json.loads(resp.read().decode("utf-8"))
         assert health["ok"] is True
         assert health["protocol"] == 2
-        assert health["version"] == "0.6.0a6.post1"
+        assert health["version"] == "0.6.0a7"
 
         # 2. Unauthorized check
         with pytest.raises(urllib.error.HTTPError) as exc:

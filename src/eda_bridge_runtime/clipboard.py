@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -156,6 +157,54 @@ def _open_clipboard_with_retry(
     return False
 
 
+_clipboard_owner = threading.local()
+
+
+def expire_mirrored_clipboard(expected: str) -> bool:
+    """Invalidate only this mirror thread's last unmodified Windows write."""
+    if os.name != "nt":
+        return False
+    stamp = getattr(_clipboard_owner, "stamp", None)
+    if not stamp or stamp[0] != expected or not stamp[1]:
+        return False
+    user32 = ctypes.windll.user32
+    if not _open_clipboard_with_retry(user32.OpenClipboard):
+        return False
+    try:
+        if user32.GetClipboardSequenceNumber() != stamp[1]:
+            _clipboard_owner.stamp = None
+            return False
+        if not _matches_windows_text(expected):
+            return False
+        if not user32.EmptyClipboard():
+            return False
+        _clipboard_owner.stamp = None
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def _matches_windows_text(expected: str) -> bool:
+    """Compare only the expected bytes while holding the clipboard open."""
+    get_data = ctypes.windll.user32.GetClipboardData
+    get_data.argtypes = [ctypes.c_uint]
+    get_data.restype = ctypes.c_void_p
+    handle = get_data(13)
+    kernel = ctypes.windll.kernel32
+    kernel.GlobalSize.argtypes = [ctypes.c_void_p]
+    kernel.GlobalSize.restype = ctypes.c_size_t
+    raw = expected.encode("utf-16-le") + b"\x00\x00"
+    if not handle or kernel.GlobalSize(handle) < len(raw):
+        return False
+    ptr = kernel.GlobalLock(handle)
+    if not ptr:
+        return False
+    try:
+        return ctypes.string_at(ptr, len(raw)) == raw
+    finally:
+        kernel.GlobalUnlock(handle)
+
+
 def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
@@ -205,6 +254,7 @@ def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
         if html_handle:
             kernel32.GlobalFree(html_handle)
         return False
+    success = False
     try:
         user32.EmptyClipboard()
         if not user32.SetClipboardData(CF_UNICODETEXT, handle):
@@ -215,6 +265,10 @@ def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
         # Clipboard now owns handle; do not free on success.
         if cf_html and html_handle and not user32.SetClipboardData(cf_html, html_handle):
             kernel32.GlobalFree(html_handle)
+        success = True
         return True
     finally:
         user32.CloseClipboard()
+        # Windows synthesizes additional formats on close, advancing the sequence.
+        if success:
+            _clipboard_owner.stamp = (value, user32.GetClipboardSequenceNumber())

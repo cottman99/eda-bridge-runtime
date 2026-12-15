@@ -20,7 +20,7 @@
 
 https://github.com/user-attachments/assets/265519d4-591f-4b10-ac00-232c72ec1e94
 
-**EDA Bridge Runtime (`v0.6.0a6.post1`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
+**EDA Bridge Runtime (`v0.6.0a7`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
 
 No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typing **`@`** directly in chat to pick live sessions and recent captures—while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
 
@@ -124,21 +124,21 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 
 ## Ecosystem & Verified Harness Support Matrix
 
-### Companion Vendor Bridges (Protocol v2 — `v0.6.0a6`)
+### Companion Vendor Bridges (Protocol v2 — `v0.6.0a7`)
 
 | Package | Role | Supported Platforms & Capabilities |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a6.post1`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, persistent 3-mode `save_policy`, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
-| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a6`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · [Capability Matrix](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a6`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · [Capability Matrix](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a6`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout**, PyAEDT & PyEDB · [Capability Matrix](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a6.post1`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge  | [Windows setup](https://github.com/cottman99/jlceda-agent-bridge#quick-start) · Pro 4.1.126 sends chunked selections. Upgrade both the extension and the local receiver. |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)** (`0.6.0a7`) | Control plane, unified MCP server, `openai/mentions` + live **MCP Resources**, dual-format clipboard, persistent 3-mode `save_policy`, SSH Worker Kernel provisioner, self-healing DSH plugin, `/ui` console | **Windows, macOS & Linux** controllers (`dependencies = []`; `pbcopy`, `wl-copy`, `xclip`, `xsel`, Win32) |
+| **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a7`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · [Capability Matrix](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a7`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · [Capability Matrix](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a7`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout**, PyAEDT & PyEDB · [Capability Matrix](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a7`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge  | [Windows setup](https://github.com/cottman99/jlceda-agent-bridge#quick-start) · Pro 4.1.126 sends chunked selections. Upgrade both the extension and the local receiver. |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 
 Each harness below was audited directly against its installed client bundle/binary and live MCP protocol support:
 
-| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.6.0a6`) | Recommended `EDA_COPY_LINK_FORMAT` |
+| AI Harness | `@` / Context Picker Method | Picker → Card / Chip | `Ctrl+V` Paste (`v0.6.0a7`) | Recommended `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex Desktop App** (`26.1123+`) | Two-step: **`@` → `EDA Bridge Runtime`** → live search (`openai/mentions`) | ✅ Clickable `resourceMention` card + preview drawer | ✅ **Clickable card** from local copy, `/ui` `COPY`, or Windows `--mirror-remote-clipboard`; plain text over RDP/VNC still resolves cleanly via `eda.context` | `mcp-resource` *(default)* |
 | **Codex VS Code Ext** (`26.908+`) | Two-step: **`@` → `EDA Bridge Runtime`** (`mentions/search`) | ✅ Native `resourceMention` card | ✅ **Native card** from local copy, `/ui` `COPY`, or Windows `--mirror-remote-clipboard`; plain text over RDP/VNC resolves via `eda.context` | `mcp-resource` *(default)* |
@@ -173,11 +173,11 @@ If pipx reports an incompatible uv version, set `$env:PIPX_DEFAULT_BACKEND='pip'
 
 ```console
 # 1. Pick one bridge; --include-deps exposes the eda-runtime command
-pipx install --include-deps "ads-agent-bridge==0.6.0a6"
-pipx install --include-deps "ansysem-agent-bridge==0.6.0a6"
+pipx install --include-deps "ads-agent-bridge==0.6.0a7"
+pipx install --include-deps "ansysem-agent-bridge==0.6.0a7"
 pipx inject ansysem-agent-bridge "pyaedt==1.4.0"
 # Cadence Virtuoso (Linux host):
-pipx install --include-deps "virtuoso-agent-bridge==0.6.0a6"
+pipx install --include-deps "virtuoso-agent-bridge==0.6.0a7"
 
 # 2. Install the in-EDA "Copy for AI" menu, discover installs, and verify Protocol v2
 virtuoso-agent setup --with-libmgr
@@ -199,12 +199,16 @@ Have Python 3.10+, non-interactive SSH access, and a licensed EDA installation r
 2. **Controller**: Create and activate a Python virtual environment. Install the Runtime and the vendor bridge into **that same environment** so `connect` can bundle the adapter with the SSH Worker. For Virtuoso:
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a6" "virtuoso-agent-bridge==0.6.0a6"
+python -m pip install "eda-bridge-runtime==0.6.0a7" "virtuoso-agent-bridge==0.6.0a7"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 ```
 
-For ADS or AEDT, replace `virtuoso-agent-bridge==0.6.0a6` with `ads-agent-bridge==0.6.0a6` or `ansysem-agent-bridge==0.6.0a6`. Use the X11 display for your EDA session. If discovery does not select the intended Python, add `--remote-python /path/to/python3.11` to `connect`.
+**Verify Copy for AI**　After setup, leave `eda-runtime serve --mirror-remote-clipboard` running for SSH copies. Select an object, click **Copy for AI**, wait for synchronization and paste into Codex Desktop. Check the name on the blue reference or chip before sending. If the name differs or the mirror reports an error, run `eda-runtime doctor --probe`, reconnect and copy again.
+
+**HFSS**　Check for `pyaedt.available` set to `true` in `eda-runtime doctor --probe`. Discovery checks pipx. For a custom location, run `pipx environment --value PIPX_HOME` on the server. Append `--remote-python /absolute/pipx/home/venvs/ansysem-agent-bridge/bin/python` to the controller’s `eda-runtime connect --ssh` command using the actual absolute path.
+
+For ADS or AEDT, replace `virtuoso-agent-bridge==0.6.0a7` with `ads-agent-bridge==0.6.0a7` or `ansysem-agent-bridge==0.6.0a7`. Use the X11 display for your EDA session. If discovery does not select the intended Python, add `--remote-python /path/to/python3.11` to `connect`.
 
 In the `doctor` JSON output, find your connection and check `reachable: true` and `bridge_version`.
 
@@ -268,7 +272,7 @@ Add this block to **Claude Code**, **VS Code**, **Codex**, **Cursor**, **Antigra
 
 <details>
 <summary><strong>4. How do I upgrade from <code>v0.3.0a1</code> / <code>v0.4.0a1</code>?</strong></summary>
-<p>Upgrade to <code>0.6.0a6</code> (Protocol v2) and re-run <code>virtuoso-agent setup --with-libmgr</code>, <code>ads-agent addon install</code>, and/or <code>ansysem-agent context-addin install</code>—installers automatically prune legacy files. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
+<p>Upgrade to <code>0.6.0a7</code> (Protocol v2) and re-run <code>virtuoso-agent setup --with-libmgr</code>, <code>ads-agent addon install</code>, and/or <code>ansysem-agent context-addin install</code>—installers automatically prune legacy files. Existing MCP configs still passing <code>--surface vnext</code> remain temporarily accepted during migration.</p>
 </details>
 
 - **Contracts & Schemas**: [Protocol v2 Contract](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)

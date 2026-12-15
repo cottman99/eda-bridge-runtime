@@ -113,6 +113,32 @@ from pathlib import Path
 
 home = Path.home()
 
+def detect_pyaedt_python():
+    # pipx links the entry point, but the interpreter must keep its venv path.
+    import subprocess
+    candidates = []
+    launcher = shutil.which("ansysem-agent")
+    if launcher:
+        candidates.append(Path(launcher).resolve().with_name("python"))
+    roots = [os.environ.get("PIPX_HOME"),
+             Path(os.environ.get("XDG_DATA_HOME") or home/".local/share")/"pipx",
+             home/".local/pipx"]
+    candidates.extend(Path(p)/"venvs/ansysem-agent-bridge/bin/python" for p in roots if p)
+    candidates.append(Path(sys.executable))
+    check = ("import sys,importlib.metadata as m; d=m.distribution('pyaedt'); "
+             "sys.exit(0 if sys.version_info >= (3,10) and "
+             "d.locate_file('ansys/aedt/core/__init__.py').is_file() else 1)")
+    for candidate in dict.fromkeys(candidates):
+        try:
+            if candidate.is_file() and subprocess.run(
+                [str(candidate), "-I", "-c", check], cwd="/", timeout=3,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ).returncode == 0:
+                return str(candidate)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
 def detect_ads():
     candidates = []
     if os.environ.get("HPEESOF_DIR"):
@@ -341,6 +367,7 @@ print(json.dumps({
     "hostname": socket.gethostname(),
     "home": str(home),
     "python": sys.executable,
+    "pyaedt_python": detect_pyaedt_python(),
     "python_version": sys.version.split()[0],
     "ads": detect_ads(),
     "ansysem": detect_ansysem(),
@@ -880,6 +907,7 @@ def _verify_specs(
                     "reachable": bool(res.get("reachable")),
                     "bridge": res.get("bridge"),
                     "bridge_version": res.get("bridge_version"),
+                    "pyaedt": res.get("pyaedt"),
                     "sessions": res.get("sessions"),
                     "error": res.get("error"),
                 }
@@ -1262,6 +1290,7 @@ def provision_ssh_host(
             registered_specs.append(spec)
 
     if "ansysem_agent_bridge" in bundle_meta["packages"]:
+        ansys_py = (remote_python or "").strip() or probe.get("pyaedt_python") or remote_py
         for idx, ansys_info in enumerate(chosen_ansys):
             env_var = str(ansys_info.get("env_var") or _ansysem_env_var(ansys_info["root"]))
             ver_code = str(ansys_info.get("version_code") or idx + 1)
@@ -1291,7 +1320,7 @@ def provision_ssh_host(
                 host=host,
                 ssh_options=tuple(ssh_options),
                 timeout_seconds=180.0,
-                command=(remote_py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
+                command=(ansys_py, "-m", "ansysem_agent_bridge", "runtime", "serve"),
                 env=env_map,
                 node_id=node_id,
                 label=ver_name,

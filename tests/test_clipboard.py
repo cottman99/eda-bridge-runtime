@@ -6,6 +6,31 @@ from eda_bridge_runtime import clipboard
 from eda_bridge_runtime.web_ui import render_console_ui
 
 
+def test_expire_only_unchanged_windows_mirror(monkeypatch):
+    from types import SimpleNamespace
+
+    ops = []
+    user32 = SimpleNamespace(
+        OpenClipboard=lambda _: True,
+        CloseClipboard=lambda: ops.append("close"),
+        GetClipboardSequenceNumber=lambda: 100,
+        EmptyClipboard=lambda: ops.append("clear") or True,
+    )
+    monkeypatch.setattr(clipboard.ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    monkeypatch.setattr(clipboard, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(clipboard, "_matches_windows_text", lambda text: text == "ref")
+    monkeypatch.setattr(clipboard._clipboard_owner, "stamp", ("ref", 99), raising=False)
+    assert not clipboard.expire_mirrored_clipboard("ref")
+    assert ops == ["close"]
+    clipboard._clipboard_owner.stamp = ("ref", 100)
+    assert not clipboard.expire_mirrored_clipboard("other")
+    clipboard._clipboard_owner.stamp = ("old", 100)
+    assert not clipboard.expire_mirrored_clipboard("old")
+    clipboard._clipboard_owner.stamp = ("ref", 100)
+    assert clipboard.expire_mirrored_clipboard("ref")
+    assert ops == ["close", "close", "clear", "close"]
+
+
 def test_build_codex_mention_html_handles_mcp_resource_eda_live_and_escaping(monkeypatch) -> None:
     monkeypatch.delenv("EDA_MCP_SERVER_NAME", raising=False)
     mcp_link = (

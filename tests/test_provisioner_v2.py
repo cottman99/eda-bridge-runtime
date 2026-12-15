@@ -50,7 +50,7 @@ def test_build_stdlib_bundle_ships_only_worker_kernel_and_imports_cleanly(tmp_pa
             (
                 "import sys; sys.path.insert(0, sys.argv[1]); "
                 "import eda_bridge_runtime as r, eda_bridge_runtime.kernel as k; "
-                "assert r.__version__ == '0.6.0a6.post1'; "
+                "assert r.__version__ == '0.6.0a7'; "
                 "assert k.pid_is_alive(0) is False; "
                 "assert 'context.get' in k.FAST_OPS"
             ),
@@ -155,6 +155,24 @@ def test_provision_ssh_host_uses_structured_env_and_english_diagnostics(tmp_path
     assert conns["rf-cluster-ads2027"].env["DISPLAY"] == ":4"
     assert conns["rf-cluster-ads2027"].env["HPEESOF_DIR"] == "/opt/keysight/ADS2027"
     assert conns["rf-cluster-ansysem"].env["ANSYSEM_ROOT252"] == "/custom/ansys/v252/aedt"
+    assert conns["rf-cluster-ansysem"].command[0] == "/opt/py312/bin/python"
+
+    fake_probe["pyaedt_python"] = "/opt/pipx/venvs/ansysem-agent-bridge/bin/python"
+    with (
+        patch("eda_bridge_runtime.provisioner.probe_ssh_host", return_value=fake_probe),
+        patch("eda_bridge_runtime.provisioner._run_ssh", return_value=ok_proc),
+        patch(
+            "eda_bridge_runtime.provisioner.build_stdlib_bundle",
+            return_value=(b"stub", {"packages": ["ads_agent_bridge", "ansysem_agent_bridge"]}),
+        ),
+    ):
+        reg2 = ConnectionRegistry(tmp_path / "autoselect.json")
+        provision_ssh_host(
+            "rf@rf-cluster", registry=reg2, verify=False, ansysem_roots=["/custom/ansys/v252/aedt"]
+        )
+        by_eda = {s.eda: s.command[0] for s in reg2.list()}
+        assert by_eda["ansys-electronics-desktop"] == fake_probe["pyaedt_python"]
+        assert by_eda["keysight-ads"].endswith("/tools/python/bin/python")
 
     # Error diagnostics must be English (no Chinese prompts)
     empty_probe = {**fake_probe, "ads": [], "ansysem": []}
