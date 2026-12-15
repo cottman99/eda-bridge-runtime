@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a7 - 2026-12-15
+
+- Copy a selection over SSH and check its name in Codex. Windows drops a stale mirrored reference after a failed poll if the clipboard is unchanged. Reconnecting with a changed command or environment replaces the cached transport. AEDT discovery checks pipx for PyAEDT.
+
 ## 0.6.0a6.post1 - 2026-12-14
 
 - Accept chunked JSON from JLCEDA Pro 4.1.126. The previous local API treated a selection without a Content-Length header as an empty request and returned HTTP 400.

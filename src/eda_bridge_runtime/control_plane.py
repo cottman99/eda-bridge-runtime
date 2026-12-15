@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -12,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .clipboard import expire_mirrored_clipboard
 from .connections import ConnectionRegistry, ConnectionSpec, RuntimeConfig, normalize_eda_name
 from .context_store import (
     CONTEXT_REF_SCHEMA,
@@ -169,6 +171,10 @@ class ControlPlane:
         self.jobs = JobIndex(self.state_dir / "jobs-index.sqlite3")
         self._transport_factory = transport_factory or (lambda spec: spec.open_dual_lane())
         self._transports: dict[str, Transport] = {}
+        self._transport_specs: dict[str, ConnectionSpec] = {}
+        self._last_mirrored = ""
+        self._expiry_pending = False
+        self._mirror_failed: set[str] = set()
         self._transport_lock = threading.RLock()
         self._clipboard_writer = clipboard_writer
         self._seen_latest_ids: dict[str, str] = {}
@@ -192,6 +198,7 @@ class ControlPlane:
         with self._transport_lock:
             transports = list(self._transports.values())
             self._transports.clear()
+            self._transport_specs.clear()
         for transport in transports:
             with contextlib.suppress(Exception):
                 transport.close()
@@ -203,6 +210,10 @@ class ControlPlane:
     def drop_transport(self, connection_id: str) -> None:
         with self._transport_lock:
             transport = self._transports.pop(connection_id, None)
+            self._transport_specs.pop(connection_id, None)
+        with self._clipboard_lock:
+            self._seen_latest_ids.pop(connection_id, None)
+            self._mirror_failed.discard(connection_id)
         if transport is not None:
             with contextlib.suppress(Exception):
                 transport.close()
@@ -212,9 +223,13 @@ class ControlPlane:
     def _get_transport(self, spec: ConnectionSpec) -> Transport:
         with self._transport_lock:
             transport = self._transports.get(spec.connection_id)
+            if transport is not None and self._transport_specs.get(spec.connection_id) != spec:
+                self.drop_transport(spec.connection_id)
+                transport = None
             if transport is None:
                 transport = self._transport_factory(spec)
                 self._transports[spec.connection_id] = transport
+                self._transport_specs[spec.connection_id] = spec
             return transport
 
     def _send(
@@ -1355,15 +1370,44 @@ class ControlPlane:
     # Opt-in Remote Clipboard Mirroring
     # ------------------------------------------------------------------
 
+    def _mirror_error(self, connection_id: str, reason: str) -> None:
+        if connection_id not in self._mirror_failed:
+            self._mirror_failed.add(connection_id)
+            logging.getLogger(__name__).warning(
+                "Copy for AI mirror failed for %s (%s). Check the connection and copy again.",
+                connection_id,
+                reason,
+            )
+            self.events.publish(
+                "clipboard.error", {"connection_id": connection_id, "reason": reason}
+            )
+
     def mirror_remote_clipboard_once(
         self, *, include_local: bool = False, timeout_seconds: float = 4.0
     ) -> list[dict[str, Any]]:
         """Check SSH bridges on the fast lane for a newly captured context and mirror markdown."""
         specs = [spec for spec in self.registry.list() if include_local or spec.kind == "ssh"]
+        active = {s.connection_id for s in specs}
+        with self._clipboard_lock:
+            removed = set(self._seen_latest_ids) - active
+        for cid in removed:
+            self.drop_transport(cid)
+        old_link = self._last_mirrored
         if not specs:
+            if old_link and expire_mirrored_clipboard(old_link):
+                self._last_mirrored = ""
             return []
 
         mirrored: list[dict[str, Any]] = []
+        with self._transport_lock:
+            changed = any(
+                spec.connection_id in self._transport_specs
+                and self._transport_specs[spec.connection_id] != spec
+                for spec in specs
+            )
+        failed = bool(removed or changed or self._expiry_pending)
+        # A failed poll on any vendor may leave another vendor's reference on Windows.
+        # Clear on transition, then let healthy vendors keep serving new selections.
         for spec in specs:
             try:
                 resp = self._send(
@@ -1373,8 +1417,12 @@ class ControlPlane:
                     timeout_seconds=timeout_seconds,
                 )
             except Exception:
+                failed |= spec.connection_id not in self._mirror_failed
+                self._mirror_error(spec.connection_id, "poll_failed")
                 continue
             if not resp.ok:
+                failed |= spec.connection_id not in self._mirror_failed
+                self._mirror_error(spec.connection_id, "poll_failed")
                 continue
             latest_id = str(resp.data.get("latest_id") or "").strip().lower()
             if not latest_id:
@@ -1385,7 +1433,10 @@ class ControlPlane:
                 # Seed empty baseline so the very first Copy for AI on a fresh remote host
                 # is mirrored immediately instead of being skipped as `first_seen`.
                 with self._clipboard_lock:
-                    self._seen_latest_ids.setdefault(spec.connection_id, "")
+                    if self._seen_latest_ids.get(spec.connection_id):
+                        failed = True
+                    self._seen_latest_ids[spec.connection_id] = ""
+                self._mirror_failed.discard(spec.connection_id)
                 continue
 
             with self._clipboard_lock:
@@ -1394,6 +1445,7 @@ class ControlPlane:
                 if first_seen:
                     self._seen_latest_ids[spec.connection_id] = latest_id
             if first_seen or latest_id == prev:
+                self._mirror_failed.discard(spec.connection_id)
                 continue
 
             markdown = ""
@@ -1409,11 +1461,16 @@ class ControlPlane:
                             validate_context_ref(first)
                             self.contexts.upsert(first, connection_id=spec.connection_id)
             if not markdown:
-                resolved = self.resolve_contexts([latest_id], connection=spec.connection_id)
+                try:
+                    resolved = self.resolve_contexts([latest_id], connection=spec.connection_id)
+                except Exception:
+                    resolved = {"contexts": []}
                 if resolved["contexts"]:
                     markdown = str(resolved["contexts"][0].get("markdown") or "").strip()
                     label = label or str(resolved["contexts"][0].get("label") or "").strip()
             if not markdown:
+                failed = True
+                self._mirror_error(spec.connection_id, "missing_context")
                 continue
             copy_text = format_copy_link(latest_id, label) if label else markdown
             written = False
@@ -1421,8 +1478,14 @@ class ControlPlane:
                 with contextlib.suppress(Exception):
                     written = bool(self._clipboard_writer(copy_text))
             if self._clipboard_writer is None or written:
+                self._mirror_failed.discard(spec.connection_id)
+                if written:
+                    self._last_mirrored = copy_text
                 with self._clipboard_lock:
                     self._seen_latest_ids[spec.connection_id] = latest_id
+            else:
+                failed = True
+                self._mirror_error(spec.connection_id, "write_failed")
             entry = {
                 "connection_id": spec.connection_id,
                 "id": latest_id,
@@ -1433,4 +1496,10 @@ class ControlPlane:
             }
             mirrored.append(entry)
             self.events.publish("context.captured", entry)
+        self._expiry_pending = False
+        if failed and old_link and old_link == self._last_mirrored:
+            if expire_mirrored_clipboard(old_link):
+                self._last_mirrored = ""
+            else:
+                self._expiry_pending = True
         return mirrored

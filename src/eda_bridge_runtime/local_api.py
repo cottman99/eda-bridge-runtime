@@ -213,9 +213,10 @@ class LocalAPIServer:
         }
 
     def _mirror_loop(self) -> None:
-        while not self._stop_event.wait(self.mirror_interval_seconds):
+        while not self._stop_event.is_set():
             with contextlib.suppress(Exception):
                 self.control.mirror_remote_clipboard_once()
+            self._stop_event.wait(self.mirror_interval_seconds)
 
     def _write_state(self, info: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
