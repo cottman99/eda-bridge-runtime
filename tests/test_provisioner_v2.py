@@ -50,7 +50,7 @@ def test_build_stdlib_bundle_ships_only_worker_kernel_and_imports_cleanly(tmp_pa
             (
                 "import sys; sys.path.insert(0, sys.argv[1]); "
                 "import eda_bridge_runtime as r, eda_bridge_runtime.kernel as k; "
-                "assert r.__version__ == '0.6.0a7'; "
+                "assert r.__version__ == '0.6.0a7.post1'; "
                 "assert k.pid_is_alive(0) is False; "
                 "assert 'context.get' in k.FAST_OPS"
             ),
@@ -184,3 +184,25 @@ def test_provision_ssh_host_uses_structured_env_and_english_diagnostics(tmp_path
     prompt = exc_info.value.diagnostics["agent_prompt"]
     assert "rf@rf-cluster" in prompt
     assert all(ord(ch) < 0x4E00 for ch in prompt)
+
+
+def test_discovery_prefers_current_ic_and_pipx_over_legacy_launcher(tmp_path, monkeypatch):
+    from eda_bridge_runtime.provisioner import _REMOTE_PROBE_SH
+
+    code = _REMOTE_PROBE_SH.split("<<'PYEOF'\n", 1)[1].split("virtuoso_info =")[0]
+    ns = {}
+    exec(code, ns)
+    releases = ["IC618_legacy", "IC25.1", "IC6.1.8", "ICADVM20.1"]
+    assert max(releases, key=ns["_ic_release"]) == "IC25.1"
+    pipx = tmp_path / "chosen"
+    python = pipx / "venvs/ansysem-agent-bridge/bin/python"
+    legacy = tmp_path / "old/bin/python"
+    for path in (python, legacy):
+        path.parent.mkdir(parents=True)
+        path.touch()
+    monkeypatch.setenv("PIPX_HOME", str(pipx))
+    with (
+        patch("shutil.which", return_value=str(legacy.with_name("ansysem-agent"))),
+        patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)),
+    ):
+        assert ns["detect_pyaedt_python"]() == str(python)

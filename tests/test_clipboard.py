@@ -11,6 +11,8 @@ def test_expire_only_unchanged_windows_mirror(monkeypatch):
 
     ops = []
     user32 = SimpleNamespace(
+        CreateWindowExW=lambda *_: 123,
+        DestroyWindow=lambda _: True,
         OpenClipboard=lambda _: True,
         CloseClipboard=lambda: ops.append("close"),
         GetClipboardSequenceNumber=lambda: 100,
@@ -165,3 +167,53 @@ def test_open_clipboard_with_retry_backs_off_across_transient_locks(monkeypatch)
         lambda _hwnd: 0, attempts=3, retry_delay_seconds=0.01
     )
     assert sleeps == [0.01, 0.01]
+
+
+def test_echo_repair_only_once_for_exact_recent_plain_text(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    user = SimpleNamespace(
+        GetClipboardSequenceNumber=lambda: 12,
+        RegisterClipboardFormatW=lambda _: 100,
+        IsClipboardFormatAvailable=lambda _: False,
+    )
+    monkeypatch.setattr(clipboard, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(clipboard, "copy_html_enabled", lambda: True)
+    monkeypatch.setattr(clipboard, "_open_windows", lambda *a, **k: True)
+    monkeypatch.setattr(clipboard, "_close_windows", lambda _: None)
+    monkeypatch.setattr(clipboard, "_matches_windows_text", lambda t: t == "original")
+    monkeypatch.setattr(clipboard.time, "monotonic", lambda: 20)
+    monkeypatch.setattr(
+        clipboard.ctypes, "windll", SimpleNamespace(user32=user, kernel32=None), raising=False
+    )
+    monkeypatch.setattr(clipboard, "_append_windows_html", lambda *a: calls.append(a[-1]) or True)
+    owner = clipboard._clipboard_owner
+    monkeypatch.setattr(owner, "recent", ("original", 19, 11, "old"), raising=False)
+    assert not clipboard.repair_mirrored_html("original")
+    owner.recent = ("different", 21, 11, "different")
+    assert not clipboard.repair_mirrored_html("different")
+    owner.recent = ("original", 21, 12, "same sequence")
+    assert not clipboard.repair_mirrored_html("original")
+    owner.recent = ("original", 21, 11, "rich")
+    assert clipboard.repair_mirrored_html("original")
+    assert not clipboard.repair_mirrored_html("original")
+    assert calls == ["rich"]
+
+
+def test_failed_rich_write_is_not_success(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    user, kernel = Mock(), Mock()
+    monkeypatch.setattr(
+        clipboard.ctypes, "windll", SimpleNamespace(user32=user, kernel32=kernel), raising=False
+    )
+    monkeypatch.setattr(clipboard, "_open_windows", lambda _: True)
+    monkeypatch.setattr(clipboard, "_close_windows", lambda _: None)
+    monkeypatch.setattr(clipboard, "_alloc_bytes", lambda *_: 11)
+    user.RegisterClipboardFormatW.return_value = 33
+    user.SetClipboardData.return_value = 0
+    assert not clipboard._write_windows_clipboard("link", html="span")
+    user.SetClipboardData.assert_called_once_with(33, 11)
+    assert kernel.GlobalFree.call_count == 2

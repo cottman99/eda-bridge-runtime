@@ -160,6 +160,28 @@ def _open_clipboard_with_retry(
 _clipboard_owner = threading.local()
 
 
+def _open_windows(user32, *, attempts: int = 8) -> bool:
+    # A NULL owner lets another NULL opener interfere between EmptyClipboard
+    # and SetClipboardData. Use a private message-only HWND for this operation.
+    create = user32.CreateWindowExW
+    create.restype = ctypes.c_void_p
+    hwnd = create(0, "STATIC", "", 0, 0, 0, 0, 0, ctypes.c_void_p(-3), None, None, None)
+    if not hwnd:
+        return False
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    if not _open_clipboard_with_retry(lambda _: user32.OpenClipboard(hwnd), attempts=attempts):
+        user32.DestroyWindow(ctypes.c_void_p(hwnd))
+        return False
+    _clipboard_owner.hwnd = hwnd
+    return True
+
+
+def _close_windows(user32) -> None:
+    user32.CloseClipboard()
+    user32.DestroyWindow(ctypes.c_void_p(_clipboard_owner.hwnd))
+    _clipboard_owner.hwnd = None
+
+
 def expire_mirrored_clipboard(expected: str) -> bool:
     """Invalidate only this mirror thread's last unmodified Windows write."""
     if os.name != "nt":
@@ -168,7 +190,7 @@ def expire_mirrored_clipboard(expected: str) -> bool:
     if not stamp or stamp[0] != expected or not stamp[1]:
         return False
     user32 = ctypes.windll.user32
-    if not _open_clipboard_with_retry(user32.OpenClipboard):
+    if not _open_windows(user32):
         return False
     try:
         if user32.GetClipboardSequenceNumber() != stamp[1]:
@@ -181,7 +203,7 @@ def expire_mirrored_clipboard(expected: str) -> bool:
         _clipboard_owner.stamp = None
         return True
     finally:
-        user32.CloseClipboard()
+        _close_windows(user32)
 
 
 def _matches_windows_text(expected: str) -> bool:
@@ -205,9 +227,59 @@ def _matches_windows_text(expected: str) -> bool:
         kernel.GlobalUnlock(handle)
 
 
+def repair_mirrored_html(expected: str) -> bool:
+    """Restore a single plain-text echo from remote desktop clipboard sync."""
+    if os.name != "nt" or not copy_html_enabled():
+        return False
+    recent = getattr(_clipboard_owner, "recent", None)
+    if not recent or recent[0] != expected or time.monotonic() > recent[1]:
+        return False
+    user32 = ctypes.windll.user32
+    if not _open_windows(user32, attempts=1):
+        return False
+    try:
+        if user32.GetClipboardSequenceNumber() == recent[2]:
+            return False
+        _clipboard_owner.recent = None
+        if not _matches_windows_text(expected):
+            return False
+        fmt = user32.RegisterClipboardFormatW("HTML Format")
+        if not fmt or user32.IsClipboardFormatAvailable(fmt):
+            return False
+        # Append the missing format under the same lock. Never empty a newer copy
+        # or claim its sequence number for disconnect cleanup.
+        return _append_windows_html(user32, ctypes.windll.kernel32, fmt, recent[3])
+    finally:
+        _close_windows(user32)
+
+
+def _alloc_bytes(kernel32, raw: bytes) -> int:
+    handle = kernel32.GlobalAlloc(0x0002, len(raw))  # GMEM_MOVEABLE
+    if not handle:
+        return 0
+    ptr = kernel32.GlobalLock(handle)
+    if not ptr:
+        kernel32.GlobalFree(handle)
+        return 0
+    try:
+        ctypes.memmove(ptr, raw, len(raw))
+    finally:
+        kernel32.GlobalUnlock(handle)
+    return int(handle)
+
+
+def _append_windows_html(user32, kernel32, fmt: int, fragment: str) -> bool:
+    handle = _alloc_bytes(kernel32, build_windows_cf_html(fragment))
+    if not handle:
+        return False
+    if not user32.SetClipboardData(fmt, handle):
+        kernel32.GlobalFree(handle)
+        return False
+    return True
+
+
 def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
     CF_UNICODETEXT = 13
-    GMEM_MOVEABLE = 0x0002
 
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -223,52 +295,37 @@ def _write_windows_clipboard(value: str, *, html: str | None = None) -> bool:
     user32.RegisterClipboardFormatW.argtypes = [ctypes.c_wchar_p]
     user32.RegisterClipboardFormatW.restype = ctypes.c_uint
 
-    def _alloc_bytes(raw: bytes) -> int:
-        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
-        if not h:
-            return 0
-        ptr = kernel32.GlobalLock(h)
-        if not ptr:
-            kernel32.GlobalFree(h)
-            return 0
-        try:
-            ctypes.memmove(ptr, raw, len(raw))
-        finally:
-            kernel32.GlobalUnlock(h)
-        return int(h)
-
-    handle = _alloc_bytes(value.encode("utf-16-le") + b"\x00\x00")
+    cf_html = int(user32.RegisterClipboardFormatW("HTML Format")) if html else 0
+    if html and not cf_html:
+        return False
+    handle = _alloc_bytes(kernel32, value.encode("utf-16-le") + b"\x00\x00")
     if not handle:
         return False
 
-    cf_html = 0
-    html_handle = 0
-    if html:
-        cf_html = int(user32.RegisterClipboardFormatW("HTML Format"))
-        if cf_html:
-            html_handle = _alloc_bytes(build_windows_cf_html(html))
-
-    opened = _open_clipboard_with_retry(user32.OpenClipboard)
+    opened = _open_windows(user32)
     if not opened:
         kernel32.GlobalFree(handle)
-        if html_handle:
-            kernel32.GlobalFree(html_handle)
         return False
     success = False
     try:
-        user32.EmptyClipboard()
+        if not user32.EmptyClipboard():
+            kernel32.GlobalFree(handle)
+            return False
+        _clipboard_owner.recent = _clipboard_owner.stamp = None
+        if html and not _append_windows_html(user32, kernel32, cf_html, html):
+            kernel32.GlobalFree(handle)
+            return False
         if not user32.SetClipboardData(CF_UNICODETEXT, handle):
             kernel32.GlobalFree(handle)
-            if html_handle:
-                kernel32.GlobalFree(html_handle)
+            user32.EmptyClipboard()
             return False
-        # Clipboard now owns handle; do not free on success.
-        if cf_html and html_handle and not user32.SetClipboardData(cf_html, html_handle):
-            kernel32.GlobalFree(html_handle)
         success = True
         return True
     finally:
-        user32.CloseClipboard()
+        _close_windows(user32)
         # Windows synthesizes additional formats on close, advancing the sequence.
         if success:
-            _clipboard_owner.stamp = (value, user32.GetClipboardSequenceNumber())
+            seq = user32.GetClipboardSequenceNumber()
+            _clipboard_owner.stamp = (value, seq)
+            if html:
+                _clipboard_owner.recent = (value, time.monotonic() + 4.0, seq, html)

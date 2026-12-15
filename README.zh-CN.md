@@ -20,7 +20,7 @@
 
 https://github.com/user-attachments/assets/45025eba-1f53-4aa2-b48f-0a7fa66b7284
 
-**EDA Bridge Runtime（`v0.6.0a7`）** 是开源的 **MCP 服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **Windows、macOS 或 Linux** 主控端上的 **11 款实机核验 AI 客户端**（涵盖 **Codex Desktop & VS Code**、**DeepSeek Harness**、**Claude Desktop / Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat** 等）安全连接至 **Windows / macOS / Linux** 宿主机上的 **Keysight ADS**、**Ansys Electronics Desktop（AEDT）**、**Cadence Virtuoso / Maestro / ViVA / Spectre** 与 **嘉立创 EDA 专业版（JLCEDA Pro）**。
+**EDA Bridge Runtime（`v0.6.0a7.post1`）** 是开源的 **MCP 服务端**、**MCP Resources** 宿主与 **Protocol v2** 本机/SSH 控制平面，将 **Windows、macOS 或 Linux** 主控端上的 **11 款实机核验 AI 客户端**（涵盖 **Codex Desktop & VS Code**、**DeepSeek Harness**、**Claude Desktop / Code**、**Gemini CLI**、**OpenCode**、**VS Code Chat** 等）安全连接至 **Windows / macOS / Linux** 宿主机上的 **Keysight ADS**、**Ansys Electronics Desktop（AEDT）**、**Cadence Virtuoso / Maestro / ViVA / Spectre** 与 **嘉立创 EDA 专业版（JLCEDA Pro）**。
 
 告别 EDA 内弹窗与暂存队列——整个 EDA 界面只保留**一个 `Copy for AI` 动作**（或在 AI 对话框里直接输入 **`@`** 实时检索在线会话与最近捕获），私有 PDK、工程与官方文档始终留在 EDA 宿主机本地。
 
@@ -126,11 +126,11 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 
 ## 生态组件与实机核验客户端矩阵
 
-### 配套厂商 Bridge（Protocol v2 — `v0.6.0a7`）
+### 配套厂商 Bridge（Protocol v2 — `v0.6.0a7.post1`）
 
 | 软件包 | 定位 | 支持平台与核心能力 |
 | :--- | :--- | :--- |
-| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a7`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、持久化三模式 `save_policy`、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
+| **[eda-bridge-runtime](https://github.com/cottman99/eda-bridge-runtime)**（`0.6.0a7.post1`） | 控制平面、统一 MCP、`openai/mentions` 与实时 **MCP Resources**、双格式安全剪贴板、持久化三模式 `save_policy`、SSH Worker Kernel 自动部署、DSH 运行期自愈监护、`/ui` 控制台 | **Windows、macOS 与 Linux 主控**（零第三方依赖 `dependencies = []`，支持 `pbcopy` / `wl-copy` / `xclip` / `xsel` / Win32） |
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a7`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · [能力与版本边界矩阵](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a7`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · [能力与版本边界矩阵](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a7`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**、PyAEDT 与 PyEDB · [能力与版本边界矩阵](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
@@ -140,7 +140,7 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 
 以下每一行均基于本机已安装客户端二进制/前端源码与实机协议核验结果整理：
 
-| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.6.0a7`） | 推荐 `EDA_COPY_LINK_FORMAT` |
+| AI 客户端 | `@` / 上下文选择器触发方式 | 通过选择器能否变卡片 / 胶囊 | 直接 `Ctrl+V` 粘贴（`v0.6.0a7.post1`） | 推荐 `EDA_COPY_LINK_FORMAT` |
 | :--- | :--- | :--- | :--- | :--- |
 | **Codex Desktop App**（`26.1123+`） | 两步：**`@` → `EDA Bridge Runtime`** → 实时检索（`openai/mentions`） | ✅ 可点击原生 `resourceMention` 卡片 + 预览抽屉 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变可点击卡片**；经远程桌面纯文本粘贴仍由 `eda.context` 正常解析 | `mcp-resource`（默认） |
 | **Codex VS Code 扩展**（`26.908+`） | 两步：**`@` → `EDA Bridge Runtime`**（`mentions/search`） | ✅ 原生 `resourceMention` 卡片 | ✅ 本机复制 / `/ui` `COPY` / Windows `--mirror-remote-clipboard` **直接变原生卡片**；经远程桌面纯文本粘贴由 `eda.context` 正常解析 | `mcp-resource`（默认） |
@@ -201,12 +201,16 @@ eda-runtime doctor --probe
 2. **主控电脑**：创建并激活一个 Python 虚拟环境。将 Runtime 和所需厂商 Bridge 装在**同一个环境**中，`connect` 会从这里打包 SSH Worker。下面以 Virtuoso 为例。
 
 ```console
-python -m pip install "eda-bridge-runtime==0.6.0a7" "virtuoso-agent-bridge==0.6.0a7"
+python -m pip install "eda-bridge-runtime==0.6.0a7.post1" "virtuoso-agent-bridge==0.6.0a7"
 eda-runtime connect --ssh user@eda-host --display :2
 eda-runtime doctor --probe
 ```
 
 **验证 Copy for AI**　先运行下方的安装和连接命令。远程复制时，保持 `eda-runtime serve --mirror-remote-clipboard` 运行。选中设计内容，点击 **Copy for AI**，等镜像同步后在 Codex Desktop 按 Ctrl+V。核对蓝色引用或胶囊上的对象名再发送。若名称不符或镜像报错，先执行 `eda-runtime doctor --probe`，恢复连接后重新复制。
+
+**多版本服务器**　用远端登录账号运行 pipx。SSH 探测优先使用该账号的 pipx 环境，再检查 PATH 上的旧启动器。自定义的 PIPX_HOME 需要在非交互式 SSH 会话里可见。Virtuoso 优先使用活动会话和环境配置。自动扫描同一目录时，IC25.1 排在 IC618 前。
+
+**Windows 远程复制**　启动带有 `--mirror-remote-clipboard` 的服务，等待首次连接完成。在 EDA 中复制，确认粘贴后的胶囊显示本次选区。若同步工具将同一引用转成纯文本，Runtime 在写入后 4 秒内会尝试一次补回 HTML。建议仅开启一个剪贴板同步工具。
 
 **HFSS**　远程安装后，在 `eda-runtime doctor --probe` 输出中确认 `pyaedt.available` 为 `true`。自动检测会检查 pipx。若使用自定义目录，可在服务器运行 `pipx environment --value PIPX_HOME`，再给控制端的 `eda-runtime connect --ssh` 命令加上 `--remote-python /absolute/pipx/home/venvs/ansysem-agent-bridge/bin/python`，替换为实际绝对路径。
 
@@ -274,7 +278,7 @@ ADS 或 AEDT 用户将 `virtuoso-agent-bridge==0.6.0a7` 换成 `ads-agent-bridge
 
 <details>
 <summary><strong>4. 如何从 <code>v0.3.0a1</code> / <code>v0.4.0a1</code> 平滑升级？</strong></summary>
-<p>升级至 <code>0.6.0a7</code>（Protocol v2）后重新执行 <code>virtuoso-agent setup --with-libmgr</code>、<code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧版残留文件。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
+<p>升级至 <code>0.6.0a7.post1</code>（Protocol v2）后重新执行 <code>virtuoso-agent setup --with-libmgr</code>、<code>ads-agent addon install</code> 和/或 <code>ansysem-agent context-addin install</code>，安装器会自动剪除旧版残留文件。旧 MCP 配置里残留的 <code>--surface vnext</code> 参数在迁移期内仍保持平滑兼容。</p>
 </details>
 
 - **协议契约与 Schema**：[Protocol v2 规范](docs/contracts/vnext-protocol-v2.md) · [`eda.context-ref/v1`](docs/schemas/context-ref-v1.schema.json) · [`request/v2`](docs/schemas/request-v2.schema.json) · [`response/v2`](docs/schemas/response-v2.schema.json)
