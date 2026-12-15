@@ -134,7 +134,7 @@ macOS/Linux 主控的 `--mirror-remote-clipboard` 复制纯文本链接；浏览
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)**（`0.6.0a7`） | Cadence Virtuoso、Maestro、ViVA、Library Manager 与 Spectre 插件与执行桥接 | Linux EDA 宿主机（Windows / macOS / Linux SSH 主控）· **IC25.1** 与 **IC6.1.8** · [能力与版本边界矩阵](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)**（`0.6.0a7`） | Keysight ADS DE/DDS 插件与执行桥接 | Windows 与 Linux · ADS 2025+ 稳定支持 · ADS 2024 Update 2 预览 · [能力与版本边界矩阵](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)**（`0.6.0a7`） | Ansys AEDT 插件与执行桥接 | Windows 与 Linux · AEDT 2026 R1 实机验证 · 独立 **3D HFSS `.aedt`**、**HFSS 3D Layout**、PyAEDT 与 PyEDB · [能力与版本边界矩阵](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a7`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接  | [Windows 配对指南](https://github.com/cottman99/jlceda-agent-bridge/blob/main/README.zh-CN.md#快速上手) · 专业版 4.1.126 的分块请求需要本次修复。请同时升级扩展和接收服务。 |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)**（`0.6.0a7.post1`） | 嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）`.eext` 扩展与 Protocol v2 CLI 桥接  | [Windows 配对指南](https://github.com/cottman99/jlceda-agent-bridge/blob/main/README.zh-CN.md#快速上手) · 专业版 4.1.126 的分块请求需要本次修复。请同时升级扩展和接收服务。 |
 
 ### 各 AI 客户端 `@` 方式与粘贴变卡片能力矩阵（实机逐项核验）
 
