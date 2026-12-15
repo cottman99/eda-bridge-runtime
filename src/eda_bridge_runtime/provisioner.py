@@ -117,13 +117,13 @@ def detect_pyaedt_python():
     # pipx links the entry point, but the interpreter must keep its venv path.
     import subprocess
     candidates = []
-    launcher = shutil.which("ansysem-agent")
-    if launcher:
-        candidates.append(Path(launcher).resolve().with_name("python"))
     roots = [os.environ.get("PIPX_HOME"),
              Path(os.environ.get("XDG_DATA_HOME") or home/".local/share")/"pipx",
              home/".local/pipx"]
     candidates.extend(Path(p)/"venvs/ansysem-agent-bridge/bin/python" for p in roots if p)
+    launcher = shutil.which("ansysem-agent")
+    if launcher:
+        candidates.append(Path(launcher).resolve().with_name("python"))
     candidates.append(Path(sys.executable))
     check = ("import sys,importlib.metadata as m; d=m.distribution('pyaedt'); "
              "sys.exit(0 if sys.version_info >= (3,10) and "
@@ -265,6 +265,17 @@ def _virtuoso_root_from_bin(bin_path):
             return str(anc)
     return None
 
+def _ic_release(path):
+    # IC618 means 6.1.8, ICADVM20.1 and IC25.1 use year-based numbering.
+    name = Path(path).name.upper()
+    match = re.match(r"IC(?:ADVM)?(\d+)(?:\.(\d+))?(?:\.(\d+))?", name)
+    if not match:
+        return (0, 0, 0)
+    major, minor, patch = match.groups()
+    if len(major) == 3 and major[0] in "456" and not minor:
+        return tuple(map(int, major))
+    return int(major), int(minor or 0), int(patch or 0)
+
 def detect_virtuoso():
     virt_env = (
         os.environ.get("VIRTUOSO_AGENT_DATA_DIR", "").strip()
@@ -316,7 +327,7 @@ def detect_virtuoso():
         "/tools/cadence/IC*",
         "/usr/local/cadence/IC*",
     ):
-        candidates.extend(sorted(glob.glob(pat), reverse=True))
+        candidates.extend(sorted(glob.glob(pat), key=_ic_release, reverse=True))
 
     found = []
     seen = set()

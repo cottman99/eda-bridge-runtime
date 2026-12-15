@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .clipboard import expire_mirrored_clipboard
+from .clipboard import expire_mirrored_clipboard, repair_mirrored_html
 from .connections import ConnectionRegistry, ConnectionSpec, RuntimeConfig, normalize_eda_name
 from .context_store import (
     CONTEXT_REF_SCHEMA,
@@ -1497,6 +1497,8 @@ class ControlPlane:
             mirrored.append(entry)
             self.events.publish("context.captured", entry)
         self._expiry_pending = False
+        if not failed and old_link and old_link == self._last_mirrored:
+            repair_mirrored_html(old_link)
         if failed and old_link and old_link == self._last_mirrored:
             if expire_mirrored_clipboard(old_link):
                 self._last_mirrored = ""

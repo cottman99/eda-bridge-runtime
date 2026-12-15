@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a7.post1 - 2026-12-15
+
+- Recover a plain-text echo of a Windows remote selection, retry failed rich clipboard writes, and prefer pipx and current IC releases during SSH discovery.
+
 ## 0.6.0a7 - 2026-12-15
 
 - Copy a selection over SSH and check its name in Codex. Windows drops a stale mirrored reference after a failed poll if the clipboard is unchanged. Reconnecting with a changed command or environment replaces the cached transport. AEDT discovery checks pipx for PyAEDT.
