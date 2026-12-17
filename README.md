@@ -16,13 +16,17 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/cottman99/eda-bridge-runtime"></a>
 </p>
 
-**Copy for AI in 74 seconds** · Select a component, trace, or 3D object and paste it into your question. Combine selections from different views in the same prompt.
+**Copy for AI in 60 seconds** · Select a component, trace or 3D object and paste it into your question. Combine selections from different views in one prompt.
 
-https://github.com/user-attachments/assets/265519d4-591f-4b10-ac00-232c72ec1e94
+[![Download the 60-second English demo in landscape MP4](docs/assets/readme/copy-for-ai-60s-en.jpg)](https://github.com/cottman99/eda-bridge-runtime/releases/download/v0.6.0a7.post1/EDA_Bridge_Runtime_16x9_EN.mp4)
+
+[Download landscape MP4](https://github.com/cottman99/eda-bridge-runtime/releases/download/v0.6.0a7.post1/EDA_Bridge_Runtime_16x9_EN.mp4) · [Download portrait MP4](https://github.com/cottman99/eda-bridge-runtime/releases/download/v0.6.0a7.post1/EDA_Bridge_Runtime_9x16_EN.mp4)
+
+The film replays real DeepSeek Harness exchanges with a recreated interface and charts. After [pairing JLCEDA Pro in Connected mode](https://github.com/cottman99/jlceda-agent-bridge#quick-start), the Agent checked U1 net names from the selection alone. The other examples also used waveform data or port and report records from the demo workspace.
 
 **EDA Bridge Runtime (`v0.6.0a7.post1`)** is an open-source **MCP server**, **MCP Resources** host, and **Protocol v2** local/SSH control plane connecting **11 verified AI coding clients** (including **Codex Desktop & VS Code**, **DeepSeek Harness**, **Claude Desktop / Code**, **Gemini CLI**, **OpenCode**, and **VS Code Chat**) on **Windows, macOS, or Linux** controllers to **Keysight ADS**, **Ansys Electronics Desktop (AEDT)**, **Cadence Virtuoso / Maestro / ViVA / Spectre**, and **JLCEDA Pro** on **Windows, macOS, and Linux** EDA hosts.
 
-No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typing **`@`** directly in chat to pick live sessions and recent captures—while private PDKs, workspaces, and vendor documentation stay strictly on the EDA host.
+Paste a selection in a connected client or use **@** to pick a recent capture. Compatible clients show inline cards. Others may show text links. Review the selection and the files available to your Agent before sending.
 
 ---
 
@@ -30,7 +34,7 @@ No in-EDA popovers. No staging queues. Just **one `Copy for AI` click**—or typ
 
 ```mermaid
 flowchart LR
-    A["1. Select in ADS, HFSS, or Virtuoso\nCopy for AI"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste in a connected client\nCard or text link, depending on client"]
+    A["1. Select in ADS, HFSS, Virtuoso or JLCEDA Pro\nCopy for AI"] -->|"Atomic host JSON +\nCapsule-ready link +\nlist_changed push"| B["2. Paste in a connected client\nCard or text link, depending on client"]
     B -->|"5 MCP Tools + openai/mentions\nMCP Resources (eda://c/{id}, eda://live/{conn})"| C["3. Protocol v2 Dual-Lane Runtime\nFast Lane (docs/ctx/jobs) + Exec Lane"]
     C --> D["Read-Only Inspect\nDirect Live Edit (save_policy)\nZero-Copy Background or Opt-In Copy-Solve"]
 ```
@@ -132,7 +136,7 @@ Start the local loopback console with `eda-runtime serve` and open the printed `
 | **[virtuoso-agent-bridge](https://github.com/cottman99/virtuoso-agent-bridge)** (`0.6.0a7`) | Cadence Virtuoso, Maestro, ViVA, Library Manager & Spectre addon + execution bridge | Linux EDA host (Windows/macOS/Linux SSH controllers) · **IC25.1** & **IC6.1.8** · [Capability Matrix](https://github.com/cottman99/virtuoso-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ads-agent-bridge](https://github.com/cottman99/ads-agent-bridge)** (`0.6.0a7`) | Keysight ADS DE/DDS addon + execution bridge | Windows & Linux · ADS 2025+ stable · ADS 2024 Update 2 preview · [Capability Matrix](https://github.com/cottman99/ads-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
 | **[ansysem-agent-bridge](https://github.com/cottman99/ansysem-agent-bridge)** (`0.6.0a7`) | Ansys AEDT add-in + execution bridge | Windows & Linux · AEDT 2026 R1 verified · Standalone **3D HFSS `.aedt`**, **HFSS 3D Layout**, PyAEDT & PyEDB · [Capability Matrix](https://github.com/cottman99/ansysem-agent-bridge/blob/main/docs/CAPABILITY_MATRIX.md) |
-| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a7.post1`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge  | [Windows setup](https://github.com/cottman99/jlceda-agent-bridge#quick-start) · Pro 4.1.126 sends chunked selections. Upgrade both the extension and the local receiver. |
+| **[jlceda-agent-bridge](https://github.com/cottman99/jlceda-agent-bridge)** (`0.6.0a7.post2`) | JLCEDA Pro / EasyEDA Pro `.eext` extension + Protocol v2 CLI bridge  | [Windows setup](https://github.com/cottman99/jlceda-agent-bridge#quick-start) · Pro 4.1.126 sends chunked selections. Upgrade both the extension and the local receiver. |
 
 ### Verified Per-Harness `@` & Paste Capability Matrix
 
