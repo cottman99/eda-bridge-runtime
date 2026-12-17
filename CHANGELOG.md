@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0a8 - 2026-12-17
+
+- Paste an EDA selection into a connected client. The 60-second demo distinguishes selection data from additional project files and shows paired JLCEDA use. This Alpha aligns all five installation guides.
+
 ## 0.6.0a7.post1 - 2026-12-15
 
 - Recover a plain-text echo of a Windows remote selection, retry failed rich clipboard writes, and prefer pipx and current IC releases during SSH discovery.
