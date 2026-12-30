@@ -266,3 +266,52 @@ def test_transport_close_is_bounded_and_stops_descendant_process(tmp_path):
 
     assert elapsed < 4
     assert os.path.getsize(heartbeat) == size_after_close
+
+
+def test_poll_snapshots_return_in_full_without_ledger_writes(tmp_path):
+    runtime = make_runtime(tmp_path)
+
+    class Snapshot(FakeAdapter):
+        def execute(self, request, context):
+            context.emit("adapter.observation", {"sample": True})
+            return AdapterResult(status="completed", result=request.payload)
+
+    runtime.register("snapshot", Snapshot())
+    before = runtime.ledger._connection.total_changes
+    for op in ("context.list", "bridge.info", "docs.status", "job.status"):
+        for items in ([], ["x" * 8192], ["x" * 8192], ["changed"]):
+            req = RequestEnvelope(
+                operation=op, target={"eda": "snapshot"}, payload={"items": items}
+            )
+            assert LocalTransport(runtime.execute).request(req).data == req.payload
+    assert runtime.ledger._connection.total_changes == before
+
+
+def test_poll_failure_preserves_audit_and_mutating_override(tmp_path):
+    runtime = make_runtime(tmp_path)
+
+    class Broken(FakeAdapter):
+        def execute(self, request, context):
+            context.emit("adapter.observation", {"sample": True})
+            raise ValueError("poll failed")
+
+    runtime.register("broken", Broken())
+    for name in ("broken", "missing"):
+        req = RequestEnvelope(operation="context.list", target={"eda": name})
+        assert runtime.execute(req).status == "failed"
+        assert runtime.ledger.verify(req.request_id)
+        events = runtime.ledger.events(run_id=req.request_id)
+        assert events[0]["event_type"] == "request.received"
+        assert events[-1]["event_type"] == "request.completed"
+        if name == "broken":
+            assert events[-2]["event_type"] == "adapter.observation"
+    for i in range(2):
+        req = RequestEnvelope(
+            operation="context.list",
+            target={"eda": "fake"},
+            payload={"mutating": True},
+            idempotency_key="poll-override",
+        )
+        response = runtime.execute(req)
+        assert response.ok and bool(response.data.get("deduplicated")) == bool(i)
+        assert runtime.ledger.verify(req.request_id)

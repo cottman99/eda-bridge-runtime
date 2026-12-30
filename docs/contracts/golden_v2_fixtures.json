@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.6.0a8",
+  "contract_version": "0.6.0a8.post1",
   "handshake": {
     "request": {
       "protocol": "eda-runtime.handshake/v2",

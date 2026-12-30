@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0a8.post1 - 2026-12-30
+
+- Stop recording successful context lists, bridge information, documentation status and job status polls in the execution ledger. Full responses still reach callers.
+- Preserve failed requests, mutations, solves, cancellation and idempotency records. Upgrade Runtime in each local and SSH worker environment. Existing ledgers are unchanged.
+
 ## 0.6.0a8 - 2026-12-17
 
 - Paste an EDA selection into a connected client. The 60-second demo distinguishes selection data from additional project files and shows paired JLCEDA use. This Alpha aligns all five installation guides.
