@@ -58,7 +58,16 @@ class Runtime:
         request.require_idempotency()
         started = time.monotonic()
         run_id = request.request_id
-        self.ledger.record_request(request, self.facts.to_dict())
+        # Discovery and status polls can carry large, repeated snapshots. Defer
+        # only these reads until their outcome is known. All other operations
+        # retain durable pre-execution admission, including cancel and solve.
+        poll = (
+            request.operation in {"context.list", "bridge.info", "docs.status", "job.status"}
+            and not request.is_mutating
+        )
+        pending: list[tuple[str, dict[str, Any]]] = []
+        if not poll:
+            self.ledger.record_request(request, self.facts.to_dict())
 
         def _elapsed_ms() -> int:
             return int(round((time.monotonic() - started) * 1000))
@@ -73,6 +82,8 @@ class Runtime:
         eda = str(request.target.get("eda") or request.target.get("bridge") or "")
         adapter = self._adapters.get(eda)
         if adapter is None:
+            if poll:
+                self.ledger.record_request(request, self.facts.to_dict())
             response = ResponseEnvelope(
                 request_id=request.request_id,
                 status="failed",
@@ -84,7 +95,7 @@ class Runtime:
             self._record_completed(request, response, started)
             return response
 
-        def emit(event_type: str, payload: dict[str, Any]) -> None:
+        def persist(event_type: str, payload: dict[str, Any]) -> None:
             self.ledger.append(
                 run_id=run_id,
                 request_id=request.request_id,
@@ -92,6 +103,12 @@ class Runtime:
                 source=f"adapter:{adapter.name}",
                 payload={"operation": request.operation, "observed": payload},
             )
+
+        def emit(event_type: str, payload: dict[str, Any]) -> None:
+            if poll:
+                pending.append((event_type, payload))
+            else:
+                persist(event_type, payload)
 
         leases = []
         response: ResponseEnvelope | None = None
@@ -209,6 +226,12 @@ class Runtime:
                 else:
                     self.resources.release(lease)
 
+        if poll:
+            if response.status == "completed" and response.error is None:
+                return response
+            self.ledger.record_request(request, self.facts.to_dict())
+            for event_type, payload in pending:
+                persist(event_type, payload)
         if request.is_mutating:
             self.ledger.complete_idempotency(request, response.to_dict())
         self._record_completed(request, response, started)
