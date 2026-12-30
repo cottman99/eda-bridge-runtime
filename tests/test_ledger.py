@@ -136,3 +136,18 @@ def test_prune_rollback_restores_delete_guard(tmp_path):
             ledger._connection.execute("DELETE FROM events")
         with pytest.raises(ValueError):
             ledger.prune(days=0, apply=True)
+
+
+def test_legacy_rows_do_not_block_expiry(tmp_path):
+    with ExecutionLedger(tmp_path / "mixed.db") as ledger:
+        for i in range(18):
+            terminal(ledger, str(i), "passed")
+        with ledger._connection as db:
+            db.execute("UPDATE finalized_runs SET finalized_at='2000-01-01T03:01:07.688+08:00'")
+            db.execute("UPDATE finalized_runs SET finalized_at='unknown' WHERE run_id='0'")
+            db.execute("UPDATE finalized_runs SET final_hash='legacy' WHERE run_id='1'")
+            db.execute("DELETE FROM retention_state")
+        first = ledger.prune(automatic=True, apply=True)
+        assert first["unverified"] == 2 and first["removed"] == 14
+        assert ledger.prune(automatic=True, apply=True)["removed"] == 2
+        assert [e["run_id"] for e in ledger.events()] == ["0", "1"]

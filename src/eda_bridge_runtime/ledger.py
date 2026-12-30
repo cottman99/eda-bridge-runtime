@@ -226,25 +226,32 @@ class ExecutionLedger:
             days = int(os.environ.get("EDA_LEDGER_RETENTION_DAYS", "90"))
         if not 1 <= days <= 36500:
             raise ValueError("Retention must be between 1 and 36500 days")
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         db = self._connection
         with self._lock, db:
             db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
             state = db.execute("SELECT cursor FROM retention_state WHERE singleton=1").fetchone()
             cursor = state[0] if automatic and state else after
             # Bound automatic work even on a multi-million-row legacy database.
-            query = "SELECT rowid, * FROM finalized_runs WHERE rowid > ? ORDER BY rowid"
-            if automatic:
-                query += " LIMIT 16"
-            else:
-                query = """SELECT rowid, * FROM finalized_runs
-                    WHERE rowid > ? AND finalized_at < ? ORDER BY rowid LIMIT 256"""
-            rows = db.execute(query, (cursor,) if automatic else (cursor, cutoff)).fetchall()
+            rows = db.execute(
+                "SELECT rowid, * FROM finalized_runs WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                (cursor, 16 if automatic else 256),
+            ).fetchall()
             expired = []
+            skipped = 0
             for row in rows:
-                if row["finalized_at"] >= cutoff:
+                try:
+                    stamp = str(row["finalized_at"])
+                    if stamp.endswith("Z"):
+                        stamp = stamp[:-1] + "+00:00"
+                    finished = datetime.fromisoformat(stamp)
+                    if finished.tzinfo is None:
+                        raise ValueError("Missing time zone")
+                except ValueError:
+                    skipped += 1
                     continue
-                datetime.strptime(row["finalized_at"], "%Y-%m-%dT%H:%M:%SZ")
+                if finished >= cutoff:
+                    continue
                 rid = row["run_id"]
                 if db.execute(
                     "SELECT 1 FROM idempotency_state WHERE first_request_id=? "
@@ -256,18 +263,27 @@ class ExecutionLedger:
                     "SELECT * FROM events WHERE run_id=? ORDER BY sequence DESC LIMIT 1", (rid,)
                 ).fetchone()
                 if last is None or last["event_hash"] != row["final_hash"]:
-                    raise RuntimeError("Final hash mismatch")
+                    skipped += 1
+                    continue
                 if last["event_type"] != "request.completed":
                     continue
-                result = json.loads(last["payload_json"]).get("observed_result") or {}
-                if not isinstance(result, dict) or result.get("status") not in {
-                    "completed",
-                    "failed",
-                    "cancelled",
-                }:
+                try:
+                    payload = json.loads(last["payload_json"])
+                    result = payload.get("observed_result") if isinstance(payload, dict) else None
+                    if not isinstance(result, dict) or result.get("status") not in {
+                        "completed",
+                        "passed",
+                        "failed",
+                        "cancelled",
+                    }:
+                        continue
+                    if not self.verify(rid):
+                        skipped += 1
+                        continue
+                except (ValueError, TypeError, RecursionError):
+                    # Legacy event formats may use a different hash contract.
+                    skipped += 1
                     continue
-                if not self.verify(rid):
-                    raise RuntimeError("Audit chain mismatch")
                 expired.append((rid,))
             if apply:
                 if expired:
@@ -294,6 +310,7 @@ class ExecutionLedger:
                 "eligible": len(expired),
                 "removed": len(expired) if apply else 0,
                 "scanned": len(rows),
+                "unverified": skipped,
                 "next": rows[-1]["rowid"] if len(rows) == 256 else None,
             }
 
