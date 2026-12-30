@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0a8.post2 - 2026-12-30
+
+- Expire terminal execution history after 90 days by default. See [retention settings and preview](docs/LEDGER_RETENTION.md).
+- Preserve active work and idempotency responses. Verify complete audit chains before transactional removal.
+
 ## 0.6.0a8.post1 - 2026-12-30
 
 - Stop recording successful context lists, bridge information, documentation status and job status polls in the execution ledger. Full responses still reach callers.
