@@ -148,6 +148,11 @@ def _parser() -> argparse.ArgumentParser:
     # ledger
     ledger = sub.add_parser("ledger", help="Verify or export ExecutionLedger databases.")
     ledger_sub = ledger.add_subparsers(dest="ledger_command", required=True)
+    prune = ledger_sub.add_parser("prune", help="Preview or expire a batch of terminal runs")
+    prune.add_argument("database", type=Path)
+    prune.add_argument("--days", type=int)
+    prune.add_argument("--after", type=int, default=0)
+    prune.add_argument("--apply", action="store_true")
     verify = ledger_sub.add_parser("verify")
     verify.add_argument("database", type=Path)
     verify.add_argument("run_id")
@@ -364,7 +369,12 @@ def main(argv: list[str] | None = None) -> int:
             store.connection.close()
 
     if args.command == "ledger":
+        if args.ledger_command == "prune" and not args.database.is_file():
+            raise FileNotFoundError(args.database)
         with ExecutionLedger(args.database) as ledger:
+            if args.ledger_command == "prune":
+                print(json.dumps(ledger.prune(days=args.days, apply=args.apply, after=args.after)))
+                return 0
             if args.ledger_command == "verify":
                 valid = ledger.verify(args.run_id)
                 print(json.dumps({"run_id": args.run_id, "valid": valid}))

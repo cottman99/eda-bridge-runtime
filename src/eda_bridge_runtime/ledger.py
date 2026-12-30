@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import sqlite3
 import threading
 from collections.abc import Iterable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +58,12 @@ class ExecutionLedger:
                 response_json TEXT,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS retention_state (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                cursor INTEGER NOT NULL, removed INTEGER NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS active_claims ON idempotency_state(first_request_id)
+                WHERE state='in_progress';
             CREATE TRIGGER IF NOT EXISTS events_no_update
             BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'ledger events are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS events_no_delete
@@ -197,7 +206,96 @@ class ExecutionLedger:
                 "INSERT OR IGNORE INTO finalized_runs VALUES (?, ?, ?)",
                 (run_id, utc_now(), final_hash),
             )
-            return final_hash
+        # Maintenance cannot turn a completed engineering operation into a retry.
+        try:
+            self.prune(apply=True, automatic=True)
+        except (ValueError, TypeError, OverflowError, sqlite3.Error, RuntimeError) as exc:
+            logging.getLogger(__name__).warning("Ledger retention skipped: %s", exc)
+        return final_hash
+
+    def prune(
+        self,
+        *,
+        days: int | None = None,
+        apply: bool = False,
+        automatic: bool = False,
+        after: int = 0,
+    ) -> dict[str, Any]:
+        """Expire whole terminal runs. Automatic scans resume across worker restarts."""
+        if days is None:
+            days = int(os.environ.get("EDA_LEDGER_RETENTION_DAYS", "90"))
+        if not 1 <= days <= 36500:
+            raise ValueError("Retention must be between 1 and 36500 days")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db = self._connection
+        with self._lock, db:
+            db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+            state = db.execute("SELECT cursor FROM retention_state WHERE singleton=1").fetchone()
+            cursor = state[0] if automatic and state else after
+            # Bound automatic work even on a multi-million-row legacy database.
+            query = "SELECT rowid, * FROM finalized_runs WHERE rowid > ? ORDER BY rowid"
+            if automatic:
+                query += " LIMIT 16"
+            else:
+                query = """SELECT rowid, * FROM finalized_runs
+                    WHERE rowid > ? AND finalized_at < ? ORDER BY rowid LIMIT 256"""
+            rows = db.execute(query, (cursor,) if automatic else (cursor, cutoff)).fetchall()
+            expired = []
+            for row in rows:
+                if row["finalized_at"] >= cutoff:
+                    continue
+                datetime.strptime(row["finalized_at"], "%Y-%m-%dT%H:%M:%SZ")
+                rid = row["run_id"]
+                if db.execute(
+                    "SELECT 1 FROM idempotency_state WHERE first_request_id=? "
+                    "AND state='in_progress'",
+                    (rid,),
+                ).fetchone():
+                    continue
+                last = db.execute(
+                    "SELECT * FROM events WHERE run_id=? ORDER BY sequence DESC LIMIT 1", (rid,)
+                ).fetchone()
+                if last is None or last["event_hash"] != row["final_hash"]:
+                    raise RuntimeError("Final hash mismatch")
+                if last["event_type"] != "request.completed":
+                    continue
+                result = json.loads(last["payload_json"]).get("observed_result") or {}
+                if not isinstance(result, dict) or result.get("status") not in {
+                    "completed",
+                    "failed",
+                    "cancelled",
+                }:
+                    continue
+                if not self.verify(rid):
+                    raise RuntimeError("Audit chain mismatch")
+                expired.append((rid,))
+            if apply:
+                if expired:
+                    # SQLite DDL is transactional. No other writer can bypass the guard.
+                    guard = db.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='trigger' "
+                        "AND name='events_no_delete'"
+                    ).fetchone()
+                    if not guard:
+                        raise RuntimeError("Missing append-only guard")
+                    db.execute("DROP TRIGGER events_no_delete")
+                    db.executemany("DELETE FROM events WHERE run_id=?", expired)
+                    db.execute(guard[0])
+                    db.executemany("DELETE FROM finalized_runs WHERE run_id=?", expired)
+                next_cursor = rows[-1]["rowid"] if automatic and len(rows) == 16 else 0
+                db.execute(
+                    """INSERT INTO retention_state VALUES (1,?,?,?)
+                    ON CONFLICT(singleton) DO UPDATE SET cursor=excluded.cursor,
+                    removed=removed+excluded.removed, updated_at=excluded.updated_at""",
+                    (next_cursor, len(expired), utc_now()),
+                )
+            return {
+                "days": days,
+                "eligible": len(expired),
+                "removed": len(expired) if apply else 0,
+                "scanned": len(rows),
+                "next": rows[-1]["rowid"] if len(rows) == 256 else None,
+            }
 
     def events(
         self, *, run_id: str | None = None, request_id: str | None = None
